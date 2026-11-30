@@ -12,6 +12,7 @@ import { displayPath } from '@/utils/paths';
 
 // The latest save per file path, which the next save of that file waits for
 const savesInFlight = {};
+let revealCount = 0;
 
 const getDefaults = () => ({
   opened: [], // Opened files
@@ -22,6 +23,10 @@ const getDefaults = () => ({
   active: null, // Currently active file
   // Files that use an open file, per path: {items, loading, failed, stale}
   usage: {},
+  // Text selected in an open file, to comment on: {path, selection} with `selection` as POST .../threads takes it
+  selection: null,
+  // The text of a thread to show in the editor of its file: {id, path, anchor, done}
+  revealRequest: null,
 });
 
 export const useEditorStore = defineStore('editor', {
@@ -80,6 +85,27 @@ export const useEditorStore = defineStore('editor', {
       this.loadUsage(path);
       if (this.original[path] === undefined) {
         await this.sync(path);
+      }
+    },
+    /**
+     * Open the file of a thread on text and select the text: in the form, if it shows the field,
+     * otherwise in the source code editor. The editors handle the request and mark it `done`.
+     */
+    async reveal(thread) {
+      this.revealRequest = {
+        id: ++revealCount,
+        path: thread.path,
+        anchor: thread.anchor,
+        done: false,
+      };
+      await this.show(thread.path);
+    },
+    /** Remember the text selected in an editor, or that nothing is selected there anymore. */
+    setSelection(path, selection) {
+      if (selection) {
+        this.selection = { path, selection };
+      } else if (this.selection?.path === path) {
+        this.selection = null;
       }
     },
     /** Load the usage of an open file that tracks it, unless it is loaded and still current. */
@@ -194,6 +220,7 @@ export const useEditorStore = defineStore('editor', {
         delete this.data[path];
         delete this.changed[path];
         delete this.usage[path];
+        this.setSelection(path, null);
       }
       if (this.active && this.active.path === path) {
         // Open the tab on the right, or the last one if there is none
