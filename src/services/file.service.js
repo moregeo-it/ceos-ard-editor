@@ -68,7 +68,6 @@ export default {
    * Load the file content of a file
    */
   async loadFile(workspaceId, filePath) {
-    // Always asked, not taken from the HTTP cache: a save elsewhere would otherwise not show
     return api.getBlob(`/workspaces/${workspaceId}/files/${encodeURIComponent(filePath)}`, {
       cache: 'no-cache',
     });
