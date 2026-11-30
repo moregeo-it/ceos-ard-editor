@@ -28,6 +28,8 @@ const getDefaults = () => ({
   // The side pane shows the files or the comments; `paths` limits the comments to files or folders
   pane: 'files',
   paths: [],
+  // The thread last picked from its text, which the pane scrolls to and the editors emphasise
+  focusedThreadId: null,
 });
 
 const getWorkspaceId = () => useWorkspacesStore().currentWorkspace?.id;
@@ -80,6 +82,13 @@ const FILTER_TESTS = {
   paths: ({ paths }) =>
     paths.length > 0 && ((thread) => paths.some((path) => isWithin(thread.path, path))),
 };
+
+/** Open threads on text of the file that is found in it now, which the editors mark. */
+export const isMarked = (thread, path) =>
+  thread.path === path && thread.status === 'open' && !thread.outdated && thread.anchor?.position;
+
+const newestFirst = (a, b) =>
+  a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0;
 
 export const useCommentsStore = defineStore('comments', {
   state: () => getDefaults(),
@@ -170,6 +179,29 @@ export const useCommentsStore = defineStore('comments', {
       this.load().catch((error) => console.error('Failed to reload the comments:', error));
     },
 
+    /** Reload the threads of one file, e.g. as saving it moved the text they are on. */
+    async loadPath(path) {
+      const workspaceId = getWorkspaceId();
+      if (!workspaceId) {
+        return;
+      }
+      const started = workspaceSession();
+      // A full load started meanwhile brings this file's threads too
+      const load = latestLoad;
+      const since = revision;
+      const threads = await commentService.listThreads(workspaceId, { path });
+      if (started !== workspaceSession() || load !== latestLoad || !this.loaded) {
+        return;
+      }
+      const others = this.threads.filter((thread) => thread.path !== path);
+      const local = this.threads.filter((thread) => thread.path === path);
+      this.threads = [...this.merge(threads, since, local), ...others].sort(newestFirst);
+    },
+
+    reloadPath(path) {
+      this.loadPath(path).catch((error) => console.error('Failed to reload the comments:', error));
+    },
+
     setDraft(threadId, body) {
       if (body) {
         this.drafts[threadId] = body;
@@ -179,16 +211,16 @@ export const useCommentsStore = defineStore('comments', {
     },
 
     /** A loaded list, keeping the threads that changed here since revision `since`. */
-    merge(loaded, since) {
+    merge(loaded, since, threads = this.threads) {
       const changed = (id) => (changedAt.get(id) ?? 0) > since;
-      const local = new Map(this.threads.map((thread) => [thread.id, thread]));
+      const local = new Map(threads.map((thread) => [thread.id, thread]));
       const merged = loaded
         .filter((thread) => !deleted.has(thread.id))
         .map((thread) => {
           const mine = local.get(thread.id);
           return changed(thread.id) && mine && !isNewer(thread, mine) ? mine : thread;
         });
-      const added = this.threads.filter(
+      const added = threads.filter(
         (thread) => changed(thread.id) && !merged.some((other) => other.id === thread.id),
       );
       return [...added, ...merged];
@@ -198,12 +230,19 @@ export const useCommentsStore = defineStore('comments', {
       this.pane = 'files';
     },
 
+    /** Show a thread in the comments of its file, e.g. after clicking its text in an editor. */
+    focusThread(thread) {
+      this.showComments(thread.path);
+      this.focusedThreadId = thread.id;
+    },
+
     /** Switch the side pane to the comments, of one file or folder, or of the whole workspace. */
     showComments(path = null) {
       // All open comments there, also when other filters were set
       this.filters = getDefaultFilters();
       this.pane = 'comments';
       this.paths = path ? [path] : [];
+      this.focusedThreadId = null;
     },
 
     /** Add a thread, or replace it with a newer version. */
@@ -260,10 +299,11 @@ export const useCommentsStore = defineStore('comments', {
       return thread;
     },
 
-    async createThread(path, body, workspaceId = getWorkspaceId()) {
+    /** Start a thread on a file, or on text selected in it (`selection`). */
+    async createThread(path, body, workspaceId = getWorkspaceId(), selection = null) {
       return this.apply(
         null,
-        (workspaceId) => commentService.createThread(workspaceId, path, body),
+        (workspaceId) => commentService.createThread(workspaceId, path, body, selection),
         workspaceId,
       );
     },
@@ -338,11 +378,15 @@ export function registerCommentsEventListeners() {
     on(type, () => useCommentsStore().reload());
   }
 
-  // Saving a deleted file restores it
+  // Saving a deleted file restores it, and saving moves the text that threads are on. Also this
+  // tab's own saves, as the server finds the text again
   on(EVENTS.FILE_SAVED, (event) => {
     const comments = useCommentsStore();
-    if (comments.threads.some((thread) => thread.outdated && thread.path === event.path)) {
+    const onFile = comments.threads.filter((thread) => thread.path === event.path);
+    if (onFile.some((thread) => thread.outdated && !thread.anchor)) {
       comments.reload();
+    } else if (onFile.some((thread) => thread.anchor)) {
+      comments.reloadPath(event.path);
     }
   });
 }
