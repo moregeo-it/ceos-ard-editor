@@ -131,6 +131,14 @@
               @click="addComment"
             />
             <v-list-item
+              v-if="canComment && activeSelection"
+              :prepend-icon="icons.commentSelection"
+              title="Comment on the selection"
+              :subtitle="selectionBlocker ?? undefined"
+              :disabled="Boolean(selectionBlocker)"
+              @click="commentOnSelection"
+            />
+            <v-list-item
               v-if="hasComments"
               :prepend-icon="icons.comments"
               title="Show comments"
@@ -201,13 +209,19 @@ import {
   mdiCommentMultipleOutline,
   mdiAlertOutline,
   mdiCommentPlusOutline,
+  mdiCommentQuoteOutline,
   mdiContentSave,
   mdiContentSaveAll,
   mdiEyeOutline,
   mdiMenu,
   mdiMenuUp,
 } from '@mdi/js';
-import { canCommentOn, openCommentDialog } from '@/utils/comments';
+import {
+  canCommentOn,
+  commentOnSelection,
+  openCommentDialog,
+  selectionBlocker,
+} from '@/utils/comments';
 import { displayPath, folderHints } from '@/utils/paths';
 import { supportVisualEditing } from '@/components/ide/editors/utils';
 import { useTypesStore } from '@/stores/types';
@@ -237,6 +251,7 @@ export default {
     return {
       icons: {
         addComment: mdiCommentPlusOutline,
+        commentSelection: mdiCommentQuoteOutline,
         close: mdiClose,
         comments: mdiCommentMultipleOutline,
         menu: mdiMenu,
@@ -333,6 +348,16 @@ export default {
     canComment() {
       return canCommentOn(this.activeFile.path);
     },
+    // The text selected in the open file, as POST .../threads takes it
+    activeSelection() {
+      const current = this.editorStore.selection;
+      return current?.path === this.activeFile.path ? current.selection : null;
+    },
+    selectionBlocker() {
+      return this.activeSelection
+        ? selectionBlocker(this.activeFile.path, this.activeSelection.text)
+        : null;
+    },
     // Resolved ones too, which the comments pane shows on request
     hasComments() {
       return this.commentsStore.threads.some((thread) => thread.path === this.activeFile.path);
@@ -384,6 +409,9 @@ export default {
     },
     addComment() {
       openCommentDialog(this.$root, this.activeFile.path);
+    },
+    commentOnSelection() {
+      commentOnSelection(this.$root);
     },
     isDeleted(path) {
       const file = this.filesStore.all[path];

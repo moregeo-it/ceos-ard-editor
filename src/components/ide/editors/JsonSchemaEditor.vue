@@ -1,5 +1,14 @@
 <template>
-  <div class="json-schema-editor">
+  <div class="json-schema-editor" :class="{ 'json-schema-editor--comment-gutter': commentGutter }">
+    <v-alert
+      v-if="readOnlyNote"
+      class="read-only-note mb-4"
+      density="compact"
+      variant="tonal"
+      type="info"
+      :icon="false"
+      :text="readOnlyNote"
+    />
     <v-defaults-provider :defaults="defaults">
       <JsonForms
         v-if="formData"
@@ -26,6 +35,11 @@ import StringArrayRenderer, {
   tester as stringArrayTester,
 } from './renderers/StringArrayRenderer.vue';
 import FileIdsRenderer, { tester as fileIdsTester } from './renderers/FileIdsRenderer.vue';
+import TextControlRenderer, { tester as textTester } from './renderers/TextControlRenderer.vue';
+import { useEditorStore } from '@/stores/editor';
+import { useWorkspacesStore } from '@/stores/workspaces';
+import { isMarked, useCommentsStore } from '@/stores/comments';
+import { canCommentOn, findQuote } from '@/utils/comments';
 
 // The components themselves must be imported: the production build drops the template of an unused default export
 const renderers = markRaw([
@@ -33,6 +47,7 @@ const renderers = markRaw([
   { renderer: EnumChipsRenderer, tester: enumChipsTester },
   { renderer: StringArrayRenderer, tester: stringArrayTester },
   { renderer: FileIdsRenderer, tester: fileIdsTester },
+  { renderer: TextControlRenderer, tester: textTester },
 ]);
 
 const fieldDefaults = { density: 'compact', hideDetails: 'auto' };
@@ -42,6 +57,13 @@ export default {
   mixins: [BaseEditorMixin],
   components: {
     JsonForms,
+  },
+  // For the comments of TextControlRenderer
+  provide() {
+    return {
+      commentFile: () => this.file.path,
+      commentGutter: () => this.commentGutter,
+    };
   },
   data() {
     return {
@@ -54,6 +76,8 @@ export default {
         VAutocomplete: fieldDefaults,
       }),
       formData: null,
+      // The data last shown, as JSON: changes to it are edits
+      shownData: null,
       // The text this form wrote last; re-parsing it would reset fields while typing
       ownText: null,
     };
@@ -62,28 +86,79 @@ export default {
     notifications() {
       return useNotificationsStore();
     },
+    editorStore() {
+      return useEditorStore();
+    },
+    // The fields look like the owner's, so say that they can't be changed; not before the role is known
+    readOnlyNote() {
+      if (!this.readOnly || !useWorkspacesStore().viewerRole) {
+        return null;
+      }
+      return canCommentOn(this.file.path)
+        ? 'Read only. To comment, select text in a field or use the button beside it.'
+        : 'Read only.';
+    },
     codec() {
       return getCodec(this.file);
     },
     schema() {
       return getEditingSchema(this.file);
     },
+    // Text fields have comment buttons beside them; the other fields keep the same space free
+    commentGutter() {
+      const path = this.file.path;
+      return (
+        canCommentOn(path) || useCommentsStore().threads.some((thread) => isMarked(thread, path))
+      );
+    },
     uiSchema() {
       return getUiSchema(this.file);
     },
   },
   watch: {
+    'editorStore.revealRequest.id'() {
+      this.reveal();
+    },
     data: {
       immediate: true,
       handler(text) {
         if (text !== this.ownText) {
           // An empty file parses to null
           this.formData = this.parse(text) ?? {};
+          this.shownData = JSON.stringify(this.formData);
         }
       },
     },
   },
+  mounted() {
+    this.$nextTick(() => this.reveal());
+  },
   methods: {
+    /**
+     * Select the text of a thread in its field. If the form doesn't show it, e.g. as it is in a
+     * collapsed list item or not in a field, the file opens in the source code editor instead.
+     */
+    reveal() {
+      const request = this.editorStore.revealRequest;
+      if (!request || request.done || request.path !== this.file.path) {
+        return;
+      }
+      const { field } = request.anchor ?? {};
+      const element =
+        field != null
+          ? this.$el.querySelector(`[data-comment-field="${CSS.escape(field)}"]`)
+          : null;
+      const input = element?.querySelector('input, textarea');
+      const range = input && findQuote(input.value, request.anchor);
+      if (range) {
+        request.done = true;
+        input.focus();
+        input.setSelectionRange(...range);
+        element.scrollIntoView({ block: 'center' });
+      } else {
+        this.editorStore.show(this.file.path, true);
+      }
+    },
     parse(text) {
       try {
         return this.codec.parse(text);
@@ -96,6 +171,13 @@ export default {
       }
     },
     onChange(event) {
+      // JSON Forms also reports the data it starts with: writing it back would only reformat the
+      // file, e.g. add a final line break, and mark it as changed. Read-only forms never write.
+      const shown = JSON.stringify(event.data);
+      if (this.readOnly || shown === this.shownData) {
+        return;
+      }
+      this.shownData = shown;
       const text = this.codec.stringify(event.data, this.data);
       this.ownText = text;
       this.data = text;
@@ -109,6 +191,15 @@ export default {
 
 .json-schema-editor .vertical-layout-item + .vertical-layout-item {
   margin-top: 12px;
+}
+/* The comment buttons beside text fields: 56px wide, after Vuetify's 16px margin. Buttons
+   beside other fields, e.g. to upload, get the same column. */
+.json-schema-editor--comment-gutter .control:not(:has(.control, .text-control, .v-input__append)) {
+  padding-inline-end: 72px;
+}
+.json-schema-editor--comment-gutter .control:not(:has(.control, .text-control)) .v-input__append {
+  justify-content: center;
+  min-width: 56px;
 }
 .json-schema-editor .horizontal-layout {
   gap: 12px;

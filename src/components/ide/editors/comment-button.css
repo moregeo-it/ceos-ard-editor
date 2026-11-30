@@ -1,0 +1,27 @@
+/* The button to comment on selected text, in the source code editor and in form fields */
+.comment-selection-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: none;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  color: rgb(var(--v-theme-on-primary));
+  background-color: rgb(var(--v-theme-primary));
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+}
+.comment-selection-button svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+/* Solid, as the text behind would show through a transparent button */
+.comment-selection-button[aria-disabled='true'] {
+  color: rgb(var(--v-theme-on-surface-variant));
+  background-color: rgb(var(--v-theme-surface-variant));
+  cursor: not-allowed;
+}
