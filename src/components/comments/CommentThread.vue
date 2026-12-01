@@ -2,12 +2,12 @@
   <v-card
     variant="outlined"
     class="comment-thread mb-2"
-    :class="{ 'comment-thread--resolved': resolved }"
+    :class="{ 'comment-thread--resolved': resolved, 'comment-thread--focused': focused }"
   >
     <div class="d-flex align-center ga-1 pl-3 pr-1 pt-1">
       <v-icon :icon="icons.file" size="x-small" class="text-subtle flex-shrink-0" />
       <a
-        v-if="!thread.outdated"
+        v-if="!fileMissing"
         href="#"
         class="comment-thread-file text-body-2"
         @click.prevent="openFile"
@@ -35,10 +35,16 @@
       </v-btn>
     </div>
     <div v-if="thread.outdated || resolved" class="d-flex flex-wrap ga-1 px-3">
-      <v-chip v-if="thread.outdated" size="x-small" color="warning" variant="tonal">
+      <v-chip v-if="fileMissing" size="x-small" color="warning" variant="tonal">
         File missing
         <v-tooltip activator="parent" location="top">
           The file was deleted or moved. The comments are kept.
+        </v-tooltip>
+      </v-chip>
+      <v-chip v-else-if="thread.outdated" size="x-small" color="warning" variant="tonal">
+        Text not found
+        <v-tooltip activator="parent" location="top" max-width="320">
+          The commented text was changed or removed. The comments are kept, with the text as it was.
         </v-tooltip>
       </v-chip>
       <v-chip v-if="resolved" size="x-small" variant="tonal">Resolved</v-chip>
@@ -46,6 +52,20 @@
     <div v-if="resolved && thread.resolved_by" class="text-caption text-subtle px-3">
       Resolved by {{ thread.resolved_by.username }} on {{ formatDate(thread.resolved_at) }}
     </div>
+    <blockquote
+      v-if="quote && canReveal"
+      class="comment-quote comment-quote--link text-body-2 mx-3 mt-1"
+      role="link"
+      tabindex="0"
+      @click="reveal"
+      @keydown.enter="reveal"
+    >
+      <span class="comment-quote-text">{{ quote }}</span>
+      <v-tooltip activator="parent" location="top" open-delay="300" text="Click to show the text" />
+    </blockquote>
+    <blockquote v-else-if="quote" class="comment-quote text-body-2 text-subtle mx-3 mt-1">
+      <span class="comment-quote-text">{{ quote }}</span>
+    </blockquote>
 
     <div v-for="comment in thread.comments" :key="comment.id" class="comment px-3 py-2">
       <div class="d-flex align-center ga-2">
@@ -157,6 +177,7 @@
 import { useAuthStore } from '@/stores/auth';
 import { useCommentsStore } from '@/stores/comments';
 import { useEditorStore } from '@/stores/editor';
+import { useFilesStore } from '@/stores/files';
 import { useNotificationsStore } from '@/stores/notifications';
 import { useWorkspacesStore } from '@/stores/workspaces';
 import { githubAvatarUrl } from '@/utils/avatars';
@@ -224,6 +245,34 @@ export default {
     resolved() {
       return this.thread.status === 'resolved';
     },
+    quote() {
+      return this.thread.anchor?.quote ?? null;
+    },
+    // Outdated threads on text are on a file that is still there, unless the tree tells otherwise
+    fileMissing() {
+      if (!this.thread.outdated) {
+        return false;
+      }
+      const file = useFilesStore().all[this.thread.path];
+      return !this.thread.anchor || !file || file.status === 'deleted';
+    },
+    canReveal() {
+      return Boolean(this.thread.anchor?.position);
+    },
+    focused() {
+      return this.commentsStore.focusedThreadId === this.thread.id;
+    },
+  },
+
+  watch: {
+    focused: {
+      immediate: true,
+      handler(focused) {
+        if (focused) {
+          this.$nextTick(() => this.$el.scrollIntoView?.({ block: 'nearest' }));
+        }
+      },
+    },
   },
 
   methods: {
@@ -266,6 +315,11 @@ export default {
 
     openFile() {
       useEditorStore().show(this.thread.path);
+    },
+
+    reveal() {
+      this.commentsStore.focusedThreadId = this.thread.id;
+      useEditorStore().reveal(this.thread);
     },
 
     async toggleStatus() {
@@ -346,6 +400,30 @@ export default {
 <style scoped>
 .comment-thread--resolved {
   opacity: 0.75;
+}
+.comment-thread--focused {
+  border-color: #ffb300;
+  box-shadow: 0 0 0 1px #ffb300;
+}
+.comment-quote {
+  border-left: 3px solid #ffb300;
+  padding: 1px 0 1px 8px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.comment-quote-text {
+  white-space: pre-wrap;
+}
+.comment-quote--link {
+  cursor: pointer;
+}
+.comment-quote--link:hover,
+.comment-quote--link:focus-visible {
+  background: rgba(255, 179, 0, 0.12);
 }
 .comment + .comment {
   border-top: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
