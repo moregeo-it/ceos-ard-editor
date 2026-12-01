@@ -22,11 +22,13 @@
           :items="selectionOptions"
           :disabled="!workspacesStore.isOwner"
           :label="`Select ${selection.multiple ? '' : 'a '}${selection.label} for the preview`"
-          :multiple="selection.multiple"
+          :multiple="isMultiple"
+          :multiple-switch="selection.multiple"
           :chips="selection.multiple"
           hide-details
           class="preview-select flex-grow-1"
           @update:model-value="handleSelect"
+          @update:multiple="setMultiple"
           @update:menu="handleMenuToggle"
         />
         <v-menu v-if="downloads.length > 0" location="bottom end">
@@ -166,6 +168,10 @@ export default {
       readingMode: false,
       // The owner's edits of a multiple selection while the menu is open; null shows the saved one
       draftSelection: null,
+      // The "Select multiple" switch while the menu is open
+      multipleOn: false,
+      // The item picked last while selecting several, kept when switching back to one
+      lastPicked: null,
       icons: {
         download: mdiDownload,
         info: mdiInformationOutline,
@@ -208,8 +214,16 @@ export default {
     selectedItems() {
       return this.draftSelection ?? this.currentWorkspace?.selection ?? [];
     },
+    // Picking one item switches the preview to it at once; several are picked with the switch on.
+    // Not stored: with the menu closed, it follows whether several items are selected
+    isMultiple() {
+      if (!this.selection?.multiple) {
+        return false;
+      }
+      return this.menuOpen ? this.multipleOn : this.selectedItems.length > 1;
+    },
     selectValue() {
-      return this.selection?.multiple ? this.selectedItems : (this.selectedItems[0] ?? null);
+      return this.isMultiple ? this.selectedItems : (this.selectedItems[0] ?? null);
     },
     downloads() {
       return (this.currentType?.downloads ?? []).filter((format) => DOWNLOADS[format]);
@@ -422,11 +436,27 @@ export default {
       }
     },
     handleSelect(value) {
-      if (this.selection?.multiple) {
+      if (this.isMultiple) {
+        this.lastPicked =
+          value.find((item) => !this.selectedItems.includes(item)) ?? this.lastPicked;
         this.draftSelection = value;
       } else if (value) {
+        // Also drops a draft left by switching back to one item
+        this.draftSelection = null;
         this.saveSelection([value]);
       }
+    },
+    setMultiple(on) {
+      if (!on) {
+        const items = this.selectedItems;
+        // Nothing is kept if nothing was selected, e.g. in a workspace without a selection yet
+        this.draftSelection = items.includes(this.lastPicked)
+          ? [this.lastPicked]
+          : items.slice(0, 1);
+      } else if (!this.draftSelection) {
+        this.draftSelection = [...this.selectedItems];
+      }
+      this.multipleOn = on;
     },
     // A multiple selection is saved once the menu closes, not on every toggled item
     async handleMenuToggle(open) {
@@ -435,16 +465,21 @@ export default {
         return;
       }
       if (open) {
-        this.draftSelection = [...this.selectedItems];
+        this.multipleOn = this.selectedItems.length > 1;
+        this.draftSelection = this.multipleOn ? [...this.selectedItems] : null;
         return;
       }
       // On failure the chips fall back to the saved selection
+      const draft = this.draftSelection;
       try {
-        if (this.draftSelection) {
-          await this.saveSelection(this.draftSelection);
+        if (draft) {
+          await this.saveSelection(draft);
         }
       } finally {
-        this.draftSelection = null;
+        // A new draft, from reopening the menu during the save, is kept
+        if (this.draftSelection === draft) {
+          this.draftSelection = null;
+        }
       }
     },
     // Saved on the workspace so viewers and the owner's other tabs show the same preview
@@ -461,7 +496,7 @@ export default {
         return;
       }
       if (started === workspaceSession()) {
-        if (!this.selection?.multiple) {
+        if (after.length === 1) {
           this.previewStore.setScrollPosition(0, 0);
         }
         await this.previewStore.requestPreviewRefresh();
