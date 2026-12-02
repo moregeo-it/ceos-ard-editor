@@ -169,7 +169,7 @@ export default {
       },
       menuOpen: false,
       readingMode: false,
-      // The owner's edits of a multiple selection while the menu is open; null shows the saved one
+      // The owner's selection until it is saved; null shows the saved one
       draftSelection: null,
       // The "Select multiple" switch while the menu is open
       multipleOn: false,
@@ -444,9 +444,11 @@ export default {
           value.find((item) => !this.selectedItems.includes(item)) ?? this.lastPicked;
         this.draftSelection = value;
       } else if (value) {
-        // Also drops a draft left by switching back to one item
-        this.draftSelection = null;
-        this.saveSelection([value]);
+        this.draftSelection = [value];
+        // Picking an item closes the menu, which saves it; typing selects one without the menu
+        if (!this.menuOpen) {
+          this.saveDraft();
+        }
       }
     },
     setMultiple(on) {
@@ -461,18 +463,21 @@ export default {
       }
       this.multipleOn = on;
     },
-    // A multiple selection is saved once the menu closes, not on every toggled item
-    async handleMenuToggle(open) {
+    // The selection is saved once the menu closes, not on every toggled item
+    handleMenuToggle(open) {
       this.menuOpen = open;
-      if (!this.selection?.multiple) {
+      if (!open) {
+        this.saveDraft();
         return;
       }
-      if (open) {
-        this.multipleOn = this.selectedItems.length > 1;
-        this.draftSelection = this.multipleOn ? [...this.selectedItems] : null;
-        return;
+      // A draft still being saved is kept, so the menu doesn't start from the previous selection
+      this.multipleOn = this.selectedItems.length > 1;
+      if (this.multipleOn) {
+        this.draftSelection = [...this.selectedItems];
       }
-      // On failure the chips fall back to the saved selection
+    },
+    // On failure the chips fall back to the saved selection
+    async saveDraft() {
       const draft = this.draftSelection;
       try {
         if (draft) {

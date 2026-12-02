@@ -69,6 +69,26 @@ async function closeSelection(page) {
   await expect(page.getByLabel('Select multiple')).toHaveCount(0);
 }
 
+// Keeps the first save of the selection running until it is released
+async function holdFirstSave(page) {
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const isSave = (request) =>
+    request.method() === 'PATCH' && new URL(request.url()).pathname.endsWith('/workspaces/ws-1');
+  const started = page.waitForRequest(isSave);
+  let saves = 0;
+  await page.route(
+    (url) => url.pathname.endsWith('/workspaces/ws-1'),
+    async (route) => {
+      if (isSave(route.request()) && ++saves === 1) {
+        await held;
+      }
+      await route.fallback();
+    },
+  );
+  return { started, release };
+}
+
 const selectionItem = (page, id) =>
   page.locator('.v-overlay--active .v-list-item').filter({ hasText: `${id}: ` });
 
@@ -929,24 +949,13 @@ test.describe('Preview', () => {
   });
 
   test('a slow save does not undo a newer selection', async ({ page, api }) => {
-    let release;
-    const held = new Promise((resolve) => (release = resolve));
-    let saves = 0;
-    await page.route(
-      (url) => url.pathname.endsWith('/workspaces/ws-1'),
-      async (route) => {
-        if (route.request().method() === 'PATCH' && ++saves === 1) {
-          await held;
-        }
-        await route.fallback();
-      },
-    );
+    const { started, release } = await holdFirstSave(page);
     await openWorkspace(page);
     await openSelection(page);
     await page.getByLabel('Select multiple').click();
     await selectionItem(page, 'SR').click();
     await closeSelection(page);
-    await expect.poll(() => saves).toBe(1);
+    await started;
 
     // Changed again while the first save is still running
     await openSelection(page);
@@ -958,6 +967,24 @@ test.describe('Preview', () => {
     await expect.poll(() => savedSelections(api)).toEqual([['NRB', 'SR'], ['SR']]);
     await expect(page.locator('.preview-select .v-chip')).toHaveText(['SR']);
     expect(api.workspaces[0].selection).toEqual(['SR']);
+  });
+
+  test('reopening the menu during a save keeps the PFS just picked', async ({ page, api }) => {
+    const { started, release } = await holdFirstSave(page);
+    await openWorkspace(page);
+    await openSelection(page);
+    await selectionItem(page, 'SR').click();
+    await started;
+
+    await openSelection(page);
+    await page.getByLabel('Select multiple').click();
+    await expect(selectionItem(page, 'SR').getByRole('checkbox')).toBeChecked();
+    await selectionItem(page, 'NRB').click();
+    await closeSelection(page);
+    release();
+
+    await expect.poll(() => savedSelections(api)).toEqual([['SR'], ['SR', 'NRB']]);
+    await expect(page.locator('.preview-select .v-chip')).toHaveText(['SR', 'NRB']);
   });
 });
 
