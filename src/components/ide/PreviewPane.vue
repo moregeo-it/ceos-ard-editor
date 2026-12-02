@@ -152,6 +152,9 @@ const DOWNLOADS = Object.freeze({
   docx: { label: 'Word' },
 });
 
+// Selections are saved one at a time, so an older save can't undo a newer one
+let selectionQueue = Promise.resolve();
+
 export default {
   name: 'PreviewPane',
   components: {
@@ -484,13 +487,22 @@ export default {
     },
     // Saved on the workspace so viewers and the owner's other tabs show the same preview
     async saveSelection(after) {
-      const before = this.currentWorkspace?.selection ?? [];
-      if (sameList(before, after)) {
-        return;
-      }
+      const workspaceId = this.workspaceId;
       const started = workspaceSession();
+      const save = selectionQueue.then(async () => {
+        // Compared once earlier saves are done, so picking the previous selection again is saved too
+        const before = this.currentWorkspace?.selection ?? [];
+        if (started === workspaceSession() && sameList(before, after)) {
+          return false;
+        }
+        await this.workspacesStore.updateWorkspaceSelection(workspaceId, after);
+        return true;
+      });
+      selectionQueue = save.catch(() => {});
       try {
-        await this.workspacesStore.updateWorkspaceSelection(this.workspaceId, after);
+        if (!(await save)) {
+          return;
+        }
       } catch (error) {
         useNotificationsStore().error(`Failed to save the selection: ${error.message}`);
         return;
