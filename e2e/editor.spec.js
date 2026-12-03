@@ -948,6 +948,21 @@ test.describe('Preview', () => {
     await expect.poll(() => savedSelections(api)).toEqual([['SR']]);
   });
 
+  test('a PFS picked before the menu was reopened is not kept', async ({ page, api }) => {
+    await openWorkspace(page);
+    await openSelection(page);
+    await page.getByLabel('Select multiple').click();
+    await selectionItem(page, 'SR').click();
+    await closeSelection(page);
+    await expect.poll(() => savedSelections(api)).toEqual([['NRB', 'SR']]);
+
+    await openSelection(page);
+    await page.getByLabel('Select multiple').click();
+    await closeSelection(page);
+    await expect(page.locator('.preview-select .v-chip')).toHaveText(['NRB']);
+    await expect.poll(() => savedSelections(api)).toEqual([['NRB', 'SR'], ['NRB']]);
+  });
+
   test('a slow save does not undo a newer selection', async ({ page, api }) => {
     const { started, release } = await holdFirstSave(page);
     await openWorkspace(page);

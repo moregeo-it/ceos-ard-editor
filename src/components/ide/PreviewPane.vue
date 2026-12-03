@@ -143,17 +143,10 @@ import { workspaceSession } from '@/services/events';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
-function sameList(a, b) {
-  return a.length === b.length && a.every((item, i) => item === b[i]);
-}
-
 const DOWNLOADS = Object.freeze({
   pdf: { label: 'PDF' },
   docx: { label: 'Word' },
 });
-
-// Selections are saved one at a time, so an older save can't undo a newer one
-let selectionQueue = Promise.resolve();
 
 export default {
   name: 'PreviewPane',
@@ -173,7 +166,7 @@ export default {
       draftSelection: null,
       // The "Select multiple" switch while the menu is open
       multipleOn: false,
-      // The item picked last while selecting several, kept when switching back to one
+      // The item picked last since the menu opened, kept when switching back to one
       lastPicked: null,
       icons: {
         download: mdiDownload,
@@ -470,6 +463,7 @@ export default {
         this.saveDraft();
         return;
       }
+      this.lastPicked = null;
       // A draft still being saved is kept, so the menu doesn't start from the previous selection
       this.multipleOn = this.selectedItems.length > 1;
       if (this.multipleOn) {
@@ -492,20 +486,9 @@ export default {
     },
     // Saved on the workspace so viewers and the owner's other tabs show the same preview
     async saveSelection(after) {
-      const workspaceId = this.workspaceId;
       const started = workspaceSession();
-      const save = selectionQueue.then(async () => {
-        // Compared once earlier saves are done, so picking the previous selection again is saved too
-        const before = this.currentWorkspace?.selection ?? [];
-        if (started === workspaceSession() && sameList(before, after)) {
-          return false;
-        }
-        await this.workspacesStore.updateWorkspaceSelection(workspaceId, after);
-        return true;
-      });
-      selectionQueue = save.catch(() => {});
       try {
-        if (!(await save)) {
+        if (!(await this.workspacesStore.updateWorkspaceSelection(this.workspaceId, after))) {
           return;
         }
       } catch (error) {

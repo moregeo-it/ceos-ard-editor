@@ -24,15 +24,30 @@ const LIST_CHANGES = new Set([
   EVENTS.COLLABORATOR_ADDED,
   EVENTS.COLLABORATOR_UPDATED,
 ]);
-// List loads and events run one at a time, so an older response can't undo a later change. Reset
-// when the user's stream stops, so nothing of a logged-out user is applied or blocks the queue.
-let listQueue = Promise.resolve();
-let listGeneration = 0;
+// Tasks of a queue run one at a time, so an older response can't undo a later change. Reset when
+// the user's stream stops, so nothing of a logged-out user is applied or blocks the queues.
+function createQueue() {
+  let last = Promise.resolve();
+  return {
+    add(task) {
+      const run = last.then(task);
+      last = run.catch(() => {});
+      return run;
+    },
+    reset() {
+      last = Promise.resolve();
+    },
+  };
+}
 
-function queueListTask(task) {
-  const run = listQueue.then(task);
-  listQueue = run.catch(() => {});
-  return run;
+// List loads and events
+const listQueue = createQueue();
+// Saves of the preview selection, which don't wait for the list
+const selectionQueue = createQueue();
+let queueGeneration = 0;
+
+function sameList(a, b) {
+  return a.length === b.length && a.every((item, i) => item === b[i]);
 }
 
 export const useWorkspacesStore = defineStore('workspaces', {
@@ -97,7 +112,7 @@ export const useWorkspacesStore = defineStore('workspaces', {
       this.resetCurrentWorkspace();
 
       try {
-        await queueListTask(async () => {
+        await listQueue.add(async () => {
           this.workspaces = await workspaceService.fetchWorkspaces();
         });
         this.loadFailed = false;
@@ -137,11 +152,23 @@ export const useWorkspacesStore = defineStore('workspaces', {
     // The loading flag unmounts the editor panes, so the in-editor updates below don't set it
     // (toggleWorkspaceStatus is the exception: reactivating via the ArchivedDialog remounts).
 
-    /** Save the owner's preview selection, e.g. PFS; viewers follow it. */
-    async updateWorkspaceSelection(workspaceId, selection) {
-      const updatedWorkspace = await workspaceService.updateWorkspace(workspaceId, { selection });
-      this.applyWorkspace(updatedWorkspace);
-      return updatedWorkspace;
+    /** Save the owner's preview selection, e.g. PFS; viewers follow it. Null when nothing was saved. */
+    updateWorkspaceSelection(workspaceId, selection) {
+      const generation = queueGeneration;
+      return selectionQueue.add(async () => {
+        // Compared once earlier saves are done, so picking the previous selection again is saved too
+        const current = this.currentWorkspace;
+        const isSaved = current?.id === workspaceId && sameList(current.selection ?? [], selection);
+        if (generation !== queueGeneration || isSaved) {
+          return null;
+        }
+        const updatedWorkspace = await workspaceService.updateWorkspace(workspaceId, { selection });
+        if (generation !== queueGeneration) {
+          return null;
+        }
+        this.applyWorkspace(updatedWorkspace);
+        return updatedWorkspace;
+      });
     },
 
     /** The current workspace reloaded; null without one, or when another session started meanwhile. */
@@ -165,7 +192,7 @@ export const useWorkspacesStore = defineStore('workspaces', {
         return;
       }
       try {
-        await queueListTask(async () => {
+        await listQueue.add(async () => {
           this.workspaces = await workspaceService.fetchWorkspaces();
         });
         // A failed refresh keeps the last list, so only a successful one changes the flag
@@ -180,19 +207,20 @@ export const useWorkspacesStore = defineStore('workspaces', {
       if (!LIST_REMOVALS.has(event.type) && !LIST_CHANGES.has(event.type)) {
         return Promise.resolve();
       }
-      const generation = listGeneration;
-      return queueListTask(() => this._applyListEvent(event, generation)).catch((error) =>
-        console.error('Error applying a change to the workspaces:', error),
-      );
+      const generation = queueGeneration;
+      return listQueue
+        .add(() => this._applyListEvent(event, generation))
+        .catch((error) => console.error('Error applying a change to the workspaces:', error));
     },
 
-    resetListEvents() {
-      listGeneration++;
-      listQueue = Promise.resolve();
+    resetQueues() {
+      queueGeneration++;
+      listQueue.reset();
+      selectionQueue.reset();
     },
 
     async _applyListEvent({ type, workspace_id: workspaceId }, generation) {
-      if (generation !== listGeneration) {
+      if (generation !== queueGeneration) {
         return;
       }
       const remove = () => {
@@ -211,12 +239,12 @@ export const useWorkspacesStore = defineStore('workspaces', {
       try {
         workspace = await workspaceService.getWorkspace(workspaceId);
       } catch (error) {
-        if (generation === listGeneration && (error.status === 403 || error.status === 404)) {
+        if (generation === queueGeneration && (error.status === 403 || error.status === 404)) {
           remove();
         }
         return;
       }
-      if (generation !== listGeneration) {
+      if (generation !== queueGeneration) {
         return;
       }
       if (type === EVENTS.COLLABORATOR_ADDED) {
