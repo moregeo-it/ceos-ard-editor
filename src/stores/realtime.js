@@ -236,7 +236,7 @@ export const useRealtimeStore = defineStore('realtime', {
 
     /** The user's stream, open while logged in; null closes it. */
     connectUser(userId) {
-      useWorkspacesStore().resetListEvents();
+      useWorkspacesStore().resetQueues();
       if (userId) {
         userStream.start(userId);
       } else {
