@@ -4,7 +4,7 @@
       <v-text-field
         v-model="filters.query"
         :prepend-inner-icon="icons.search"
-        label="Search comments..."
+        label="Search comments…"
         density="compact"
         variant="outlined"
         hide-details
@@ -34,102 +34,123 @@
       </v-text-field>
 
       <div v-if="showFilters" class="comments-filters mt-2 pa-2 rounded">
-        <div class="text-caption text-subtle mb-1">Show only</div>
-        <v-chip-group v-model="showOnly" multiple column class="py-0">
-          <v-chip
-            v-for="option in showOnlyOptions"
-            :key="option.value"
-            :value="option.value"
-            size="small"
-            variant="outlined"
-            color="primary"
-            filter
+        <div v-for="group in chipGroups" :key="group.id" class="mb-2">
+          <div :id="`comments-filter-${group.id}`" class="text-caption text-subtle">
+            {{ group.title }}
+          </div>
+          <v-chip-group
+            :model-value="group.value"
+            :multiple="group.multiple"
+            column
+            role="group"
+            :aria-labelledby="`comments-filter-${group.id}`"
+            class="py-0"
+            @update:model-value="group.update"
           >
-            {{ option.title }}
-            <v-tooltip activator="parent" location="top" open-delay="300">
-              {{ option.hint }}
-            </v-tooltip>
-          </v-chip>
-        </v-chip-group>
-        <v-autocomplete
-          v-model="commentsStore.path"
-          :items="pathItems"
-          label="File or folder"
-          density="compact"
-          variant="outlined"
-          hide-details
-          clearable
-          class="mt-3"
-        />
-        <div class="d-flex justify-end mt-1">
-          <v-btn
-            size="small"
-            variant="text"
-            color="primary"
-            :disabled="commentsStore.filterCount === 0"
-            @click="commentsStore.clearFilters()"
-          >
-            Clear filters
-          </v-btn>
+            <v-chip
+              v-for="option in group.options"
+              :key="option.value"
+              :value="option.value"
+              size="small"
+              variant="outlined"
+              color="primary"
+              filter
+            >
+              {{ option.title }}
+              <span class="comments-filter-count ml-1">{{ option.count }}</span>
+              <v-tooltip activator="parent" location="top" open-delay="300">
+                {{ option.hint }}
+              </v-tooltip>
+            </v-chip>
+          </v-chip-group>
         </div>
+        <div id="comments-paths-label" class="text-caption text-subtle">Files / Folders</div>
+        <v-menu
+          v-model="pathsMenu"
+          :close-on-content-click="false"
+          location="bottom start"
+          max-height="360"
+        >
+          <template #activator="{ props: menuProps }">
+            <v-input density="compact" hide-details>
+              <v-field
+                v-bind="menuProps"
+                variant="outlined"
+                :append-inner-icon="icons.menu"
+                role="combobox"
+                tabindex="0"
+                aria-labelledby="comments-paths-label"
+                class="comments-paths"
+                @keydown.enter.space.prevent="pathsMenu = !pathsMenu"
+              >
+                <template #default="{ props: fieldProps }">
+                  <div v-bind="fieldProps" class="d-flex flex-wrap align-center ga-1">
+                    <v-chip
+                      v-for="path in commentsStore.paths"
+                      :key="path"
+                      size="small"
+                      closable
+                      :close-label="`Remove the filter ${pathTitle(path)}`"
+                      :prepend-icon="isFolder(path) ? icons.folder : icons.file"
+                      class="comments-path-chip"
+                      @click:close="removePath(path)"
+                    >
+                      <FilePath :path="path" />
+                    </v-chip>
+                  </div>
+                </template>
+              </v-field>
+            </v-input>
+          </template>
+          <v-card class="comments-paths-menu">
+            <v-text-field
+              v-model="pathSearch"
+              :prepend-inner-icon="icons.search"
+              placeholder="Filter files and folders…"
+              aria-label="Filter files and folders"
+              density="compact"
+              variant="plain"
+              hide-details
+              class="px-2"
+            />
+            <v-divider />
+            <v-treeview
+              v-model:selected="commentsStore.paths"
+              :items="pathTree"
+              :search="pathSearch"
+              item-value="value"
+              item-title="title"
+              selectable
+              select-strategy="trunk"
+              open-all
+              density="compact"
+            >
+              <template #prepend="{ item, isOpen }">
+                <v-icon :icon="pathIcon(item, isOpen)" size="small" />
+              </template>
+              <template #append="{ item }">
+                <span class="comments-filter-count ml-3">{{ item.count }}</span>
+              </template>
+            </v-treeview>
+          </v-card>
+        </v-menu>
       </div>
-    </div>
 
-    <v-btn-toggle
-      v-model="filters.status"
-      mandatory
-      divided
-      density="compact"
-      variant="outlined"
-      color="primary"
-      aria-label="Status"
-      class="comments-status mx-2 mt-2 flex-shrink-0"
-    >
-      <v-btn
-        v-for="option in statusOptions"
-        :key="option.value"
-        :value="option.value"
-        size="small"
-        class="flex-grow-1 text-none"
-      >
-        {{ option.title }}
-        <span class="comments-status-count ml-1">{{ option.count }}</span>
-      </v-btn>
-    </v-btn-toggle>
-
-    <div
-      v-if="!showFilters && commentsStore.filterCount > 0"
-      class="d-flex flex-wrap ga-1 px-2 pt-2"
-    >
-      <v-chip
-        v-if="filters.mine"
-        size="small"
-        closable
-        close-label="Remove the filter Mine"
-        @click:close="filters.mine = false"
-      >
-        Mine
-      </v-chip>
-      <v-chip
-        v-if="filters.outdated"
-        size="small"
-        closable
-        close-label="Remove the filter Outdated"
-        @click:close="filters.outdated = false"
-      >
-        Outdated
-      </v-chip>
-      <v-chip
-        v-if="commentsStore.path"
-        size="small"
-        closable
-        :close-label="`Remove the filter ${pathTitle(commentsStore.path)}`"
-        :prepend-icon="isFolder(commentsStore.path) ? icons.folder : icons.file"
-        class="comments-filter"
-        @click:close="commentsStore.path = null"
-      >
-        <FilePath :path="commentsStore.path" />
-      </v-chip>
+      <div v-else-if="activeFilters.length > 0" class="d-flex flex-wrap ga-1 pt-2">
+        <v-chip
+          v-for="filter in activeFilters"
+          :key="filter.key"
+          size="small"
+          closable
+          :close-label="`Remove the filter ${filter.label}`"
+          :prepend-icon="filter.icon"
+          :class="{ 'comments-filter': filter.path }"
+          @click:close="filter.remove()"
+        >
+          <FilePath v-if="filter.path" :path="filter.path" />
+          <template v-else>{{ filter.label }}</template>
+        </v-chip>
+      </div>
     </div>
 
     <div
@@ -138,12 +159,14 @@
     >
       <span>{{ resultText }}</span>
       <v-btn
-        size="x-small"
+        v-if="commentsStore.filterCount > 0"
+        size="small"
         variant="text"
         color="primary"
-        @click="commentsStore.clearFilters(true)"
+        class="text-none"
+        @click="commentsStore.clearFilters()"
       >
-        Clear all
+        Clear filters
       </v-btn>
       <v-spacer />
       <v-btn
@@ -178,16 +201,6 @@
       <div v-else-if="threads.length === 0" class="text-center text-subtle pa-4">
         <v-icon :icon="icons.comments" size="48" />
         <p class="mt-2">{{ emptyText }}</p>
-        <v-btn
-          v-if="noMatch"
-          size="small"
-          variant="tonal"
-          color="primary"
-          class="mt-3"
-          @click="commentsStore.clearFilters(true)"
-        >
-          Clear search and filters
-        </v-btn>
       </div>
       <CommentThread v-for="thread in threads" :key="thread.id" :thread="thread" />
     </div>
@@ -208,7 +221,7 @@
 <script>
 import CommentThread from './CommentThread.vue';
 import FilePath from '@/components/FilePath.vue';
-import { useCommentsStore } from '@/stores/comments';
+import { isMine, isWithin, useCommentsStore } from '@/stores/comments';
 import { useFilesStore } from '@/stores/files';
 import { COMMENTS_VISIBILITY_NOTE, canCommentOn, openCommentDialog } from '@/utils/comments';
 import { displayPath } from '@/utils/paths';
@@ -219,22 +232,33 @@ import {
   mdiEyeOutline,
   mdiFileDocumentOutline,
   mdiFilterVariant,
+  mdiFolderOpenOutline,
   mdiFolderOutline,
   mdiInformationOutline,
   mdiMagnify,
+  mdiMenuDown,
 } from '@mdi/js';
 
-const STATUSES = [
-  { value: 'open', title: 'Open' },
-  { value: 'resolved', title: 'Resolved' },
-  { value: 'all', title: 'All' },
+const PARTICIPATION = [
+  { value: 'participated', title: 'Participated', hint: 'Threads you started or replied to' },
+  { value: 'not-participated', title: 'Not yet', hint: "Threads you haven't replied to yet" },
 ];
 
 // The search matches are highlighted in these parts of the threads
 const SEARCHED = '.comment-thread-file, .comment-meta, .comment-body';
 const HIGHLIGHT = 'comments-search';
 
-const hasStatus = (thread, status) => status === 'all' || thread.status === status;
+/** The text node and offset of a position in the joined text of `nodes`. */
+function locate(nodes, offset, isEnd) {
+  let found = nodes[0];
+  for (const entry of nodes) {
+    if (isEnd ? entry.start >= offset : entry.start > offset) {
+      break;
+    }
+    found = entry;
+  }
+  return [found.node, offset - found.start];
+}
 
 export default {
   name: 'CommentsPane',
@@ -253,15 +277,15 @@ export default {
         file: mdiFileDocumentOutline,
         filter: mdiFilterVariant,
         folder: mdiFolderOutline,
+        folderOpen: mdiFolderOpenOutline,
         info: mdiInformationOutline,
+        menu: mdiMenuDown,
         search: mdiMagnify,
         visibility: mdiEyeOutline,
       },
       showFilters: false,
-      showOnlyOptions: [
-        { value: 'mine', title: 'Mine', hint: 'Threads you started or replied to' },
-        { value: 'outdated', title: 'Outdated', hint: 'The commented file or text is missing' },
-      ],
+      pathsMenu: false,
+      pathSearch: '',
       visibilityNote: COMMENTS_VISIBILITY_NOTE,
     };
   },
@@ -273,68 +297,153 @@ export default {
     filters() {
       return this.commentsStore.filters;
     },
-    showOnly: {
-      get() {
-        return this.showOnlyOptions
-          .map((option) => option.value)
-          .filter((value) => this.filters[value]);
-      },
-      set(values) {
-        for (const option of this.showOnlyOptions) {
-          this.filters[option.value] = values.includes(option.value);
-        }
-      },
+    // Each count is the number of threads shown when picking the option, with the other filters
+    chipGroups() {
+      const count = (group, test) => this.commentsStore.matching(group).filter(test).length;
+      return [
+        {
+          id: 'status',
+          title: 'Status',
+          multiple: true,
+          value: this.filters.resolved ? ['resolved'] : [],
+          update: (values) => (this.filters.resolved = values.includes('resolved')),
+          options: [
+            {
+              value: 'resolved',
+              title: 'Include resolved',
+              hint: 'Also show the threads that were resolved',
+              count: count('status', (thread) => thread.status === 'resolved'),
+            },
+          ],
+        },
+        {
+          id: 'participation',
+          title: 'You',
+          value: this.filters.participation,
+          update: (value) => (this.filters.participation = value ?? null),
+          options: PARTICIPATION.map((option) => ({
+            ...option,
+            count: count(
+              'participation',
+              (thread) => isMine(thread) === (option.value === 'participated'),
+            ),
+          })),
+        },
+        {
+          id: 'thread',
+          title: 'Thread',
+          multiple: true,
+          value: this.filters.outdated ? ['outdated'] : [],
+          update: (values) => (this.filters.outdated = values.includes('outdated')),
+          options: [
+            {
+              value: 'outdated',
+              title: 'Outdated',
+              hint: 'The commented file or text is missing',
+              count: count('outdated', (thread) => thread.outdated),
+            },
+          ],
+        },
+      ];
     },
-    statusOptions() {
-      return STATUSES.map((status) => ({
-        ...status,
-        count: this.commentsStore.shownThreads.filter((thread) => hasStatus(thread, status.value))
-          .length,
-      }));
+    // The filters set, shown as chips while the filters are hidden
+    activeFilters() {
+      const filters = [];
+      const { resolved, participation, outdated } = this.filters;
+      if (resolved) {
+        filters.push({
+          key: 'resolved',
+          label: 'Include resolved',
+          remove: () => (this.filters.resolved = false),
+        });
+      }
+      if (participation) {
+        const title = PARTICIPATION.find((option) => option.value === participation).title;
+        filters.push({
+          key: 'participation',
+          label: `You: ${title}`,
+          remove: () => (this.filters.participation = null),
+        });
+      }
+      if (outdated) {
+        filters.push({
+          key: 'outdated',
+          label: 'Outdated',
+          remove: () => (this.filters.outdated = false),
+        });
+      }
+      for (const path of this.commentsStore.paths) {
+        filters.push({
+          key: path,
+          label: this.pathTitle(path),
+          path,
+          icon: this.isFolder(path) ? this.icons.folder : this.icons.file,
+          remove: () => this.removePath(path),
+        });
+      }
+      return filters;
     },
     threads() {
-      return this.commentsStore.shownThreads.filter((thread) =>
-        hasStatus(thread, this.filters.status),
-      );
+      return this.commentsStore.shownThreads;
     },
-    // The files with threads and their folders, and the current filter
-    pathItems() {
-      const paths = new Set(this.commentsStore.path ? [this.commentsStore.path] : []);
+    // The files with threads and the selected ones, in their folders, folders first
+    pathTree() {
+      const root = { children: new Map() };
+      const paths = new Set(this.commentsStore.paths);
       for (const thread of this.commentsStore.threads) {
-        const segments = thread.path.split('/');
-        for (let i = 2; i <= segments.length; i++) {
-          paths.add(segments.slice(0, i).join('/'));
-        }
+        paths.add(thread.path);
       }
-      return [...paths].sort().map((path) => ({ value: path, title: this.pathTitle(path) }));
+      for (const path of paths) {
+        let node = root;
+        const segments = path.split('/').filter(Boolean);
+        segments.forEach((segment, i) => {
+          if (!node.children.has(segment)) {
+            const value = `/${segments.slice(0, i + 1).join('/')}`;
+            node.children.set(segment, { value, title: segment, children: new Map() });
+          }
+          node = node.children.get(segment);
+        });
+      }
+      const threads = this.commentsStore.matching('paths');
+      const toItems = (node) =>
+        [...node.children.values()]
+          .map((child) => ({
+            value: child.value,
+            title: child.title,
+            count: threads.filter((thread) => isWithin(thread.path, child.value)).length,
+            ...(child.children.size > 0 ? { children: toItems(child) } : {}),
+          }))
+          .sort(
+            (a, b) =>
+              Number(Boolean(b.children)) - Number(Boolean(a.children)) ||
+              a.title.localeCompare(b.title),
+          );
+      return toItems(root);
     },
     resultText() {
-      const total = this.commentsStore.threads.filter((thread) =>
-        hasStatus(thread, this.filters.status),
-      ).length;
-      const what = this.filters.status === 'all' ? 'threads' : `${this.filters.status} threads`;
-      return `${this.threads.length} of ${total} ${what}`;
+      return `${this.threads.length} of ${this.commentsStore.threads.length} threads`;
     },
     // A new thread can be started right here when the comments are limited to an existing file
     canStartThread() {
-      return canCommentOn(this.commentsStore.path);
+      const { paths } = this.commentsStore;
+      return paths.length === 1 && canCommentOn(paths[0]);
     },
-    // Only the comments of a file or folder, as its comment count shows them
-    onlyPath() {
-      return Boolean(this.commentsStore.path) && this.commentsStore.filterCount === 1;
+    // Only the comments of files or folders, as a comment count shows them
+    onlyPaths() {
+      return this.commentsStore.paths.length > 0 && this.commentsStore.filterCount === 1;
     },
     noMatch() {
-      return this.commentsStore.isFiltered && !(this.onlyPath && !this.filters.query?.trim());
+      return this.commentsStore.isFiltered && !(this.onlyPaths && !this.filters.query?.trim());
     },
     emptyText() {
       if (this.noMatch) {
-        return 'No comments match. Try other words, or clear the filters.';
+        return 'No comments match. Try other words, or change the filters.';
       }
-      const where = this.commentsStore.path ? ' here' : '';
-      if (this.commentsStore.shownThreads.length === 0) {
+      const where = this.commentsStore.paths.length > 0 ? ' here' : '';
+      if (this.commentsStore.matching('status').length === 0) {
         return `No comments${where} yet.`;
       }
-      return `No ${this.filters.status} comments${where}.`;
+      return `No open comments${where}.`;
     },
   },
 
@@ -358,7 +467,16 @@ export default {
 
   methods: {
     startThread() {
-      openCommentDialog(this.$root, this.commentsStore.path);
+      openCommentDialog(this.$root, this.commentsStore.paths[0]);
+    },
+    removePath(path) {
+      this.commentsStore.paths = this.commentsStore.paths.filter((other) => other !== path);
+    },
+    pathIcon(item, isOpen) {
+      if (!item.children && !this.isFolder(item.value)) {
+        return this.icons.file;
+      }
+      return isOpen ? this.icons.folderOpen : this.icons.folder;
     },
     isFolder(path) {
       return Boolean(useFilesStore().all[path]?.is_directory) || this.isThreadFolder(path);
@@ -386,19 +504,24 @@ export default {
       }
       const ranges = [];
       for (const element of this.$refs.list.querySelectorAll(SEARCHED)) {
+        // Matches can span several text nodes, e.g. the segments of a path or formatted text
+        const nodes = [];
+        let text = '';
         const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          const text = node.data.toLowerCase();
-          // Lower case can change the length of some characters, and then the offsets
-          if (text.length !== node.data.length) {
-            continue;
-          }
-          for (let i = text.indexOf(query); i !== -1; i = text.indexOf(query, i + query.length)) {
-            const range = new Range();
-            range.setStart(node, i);
-            range.setEnd(node, i + query.length);
-            ranges.push(range);
-          }
+          nodes.push({ node, start: text.length });
+          text += node.data;
+        }
+        const lower = text.toLowerCase();
+        // Lower case can change the length of some characters, and then the offsets
+        if (lower.length !== text.length) {
+          continue;
+        }
+        for (let i = lower.indexOf(query); i !== -1; i = lower.indexOf(query, i + query.length)) {
+          const range = new Range();
+          range.setStart(...locate(nodes, i, false));
+          range.setEnd(...locate(nodes, i + query.length, true));
+          ranges.push(range);
         }
       }
       highlights.set(HIGHLIGHT, new Highlight(...ranges));
@@ -412,16 +535,13 @@ export default {
   background: rgba(var(--v-theme-primary), 0.06);
 }
 
-.comments-status {
-  height: 32px;
-}
-
-.comments-status-count {
+.comments-filter-count {
   opacity: var(--v-medium-emphasis-opacity);
 }
 
 /* Long paths wrap instead of being cut */
-.comments-filter {
+.comments-filter,
+.comments-path-chip {
   height: auto;
   min-height: 24px;
   max-width: 100%;
@@ -431,7 +551,7 @@ export default {
 
 <style>
 ::highlight(comments-search) {
-  background-color: rgb(255, 213, 79);
+  background-color: var(--ceos-highlight);
   color: inherit;
 }
 </style>

@@ -4,6 +4,7 @@ const FILE = '/glossary/accuracy.yaml';
 // As shown, without the leading slash
 const SHOWN = 'glossary/accuracy.yaml';
 const OTHER = { user_id: 'user-2', github_id: '5151', username: 'mmohr' };
+const REPLIER = { user_id: 'user-3', github_id: '6262', username: 'areply' };
 
 const row = (page, name) =>
   page
@@ -11,6 +12,10 @@ const row = (page, name) =>
     .filter({ has: page.locator('.file-tree-name').getByText(name, { exact: true }) });
 
 const threads = (page) => page.locator('.comment-thread');
+
+// A chip in the filter panel, by its title and count, e.g. 'Resolved 1'
+const filterChip = (page, text) =>
+  page.locator('.comments-filters .v-chip').filter({ hasText: text });
 
 async function openWorkspace(page) {
   await page.goto('/workspaces/ws-1');
@@ -77,7 +82,8 @@ test.describe('Comments', () => {
     await expect(threads(page)).toHaveCount(0);
     await expect(page.getByText('No open comments.')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Resolved 1', exact: true }).click();
+    await page.getByRole('button', { name: 'Show filters' }).click();
+    await filterChip(page, 'Include resolved 1').click();
     await expect(threads(page)).toContainText('Resolved by jdoe');
     await threads(page).getByRole('button', { name: 'Reopen thread' }).click();
     await expect(threads(page).getByText('Resolved', { exact: true })).toHaveCount(0);
@@ -522,7 +528,8 @@ test.describe('Comments', () => {
       }),
     );
     await expect(threads(page)).toHaveCount(0);
-    await page.getByRole('button', { name: 'All 1', exact: true }).click();
+    await page.getByRole('button', { name: 'Show filters' }).click();
+    await filterChip(page, 'Include resolved 1').click();
     await expect(threads(page).getByPlaceholder('Reply…')).toHaveValue('Half a reply');
 
     await threads(page).getByRole('button', { name: 'Reply' }).click();
@@ -615,13 +622,19 @@ test.describe('Comments', () => {
 });
 
 test.describe('Comments search and filters', () => {
-  const search = (page) => page.getByRole('textbox', { name: 'Search comments...' });
-  const status = (page, name) => page.getByRole('button', { name, exact: true });
-  const result = (page) => page.getByText(/^\d+ of \d+ .*threads$/);
+  const search = (page) => page.getByRole('textbox', { name: 'Search comments…' });
+  const result = (page) => page.getByText(/^\d+ of \d+ threads$/);
+  // The checkbox of a file or folder in the tree, by its name and count
+  const pathCheckbox = (page, text) =>
+    page
+      .locator('.comments-paths-menu .v-treeview-item')
+      .filter({ hasText: text })
+      .getByRole('checkbox');
+  const badge = (page) => page.locator('.v-field .v-badge__badge');
   const highlights = (page) =>
     page.evaluate(() => CSS.highlights.get('comments-search')?.size ?? 0);
 
-  test('search, status and filters narrow the threads', async ({ page, api }) => {
+  test('search and filters narrow the threads', async ({ page, api }) => {
     api.threads = [
       thread({ id: 't1', path: FILE, body: 'Cite ISO 19157 here', author: OTHER }),
       thread({ id: 't2', path: '/README.md', body: 'Typo in the title' }),
@@ -636,76 +649,109 @@ test.describe('Comments search and filters', () => {
     ];
     await openWorkspace(page);
     await page.getByRole('tab', { name: /Comments/ }).click();
+    // Open threads by default, which isn't a filter set
     await expect(threads(page)).toHaveCount(3);
-    await expect(status(page, 'Open 3')).toBeVisible();
-    await expect(status(page, 'Resolved 1')).toBeVisible();
-    await expect(status(page, 'All 4')).toBeVisible();
     await expect(result(page)).toHaveCount(0);
+    await expect(badge(page)).toBeHidden();
 
     // Case-insensitive, with the matches highlighted and the counts following
     await search(page).fill('iso');
     await expect(threads(page)).toHaveCount(1);
     await expect(threads(page)).toContainText('Cite ISO 19157 here');
-    await expect(result(page)).toHaveText('1 of 3 open threads');
-    await expect(status(page, 'Resolved 0')).toBeVisible();
+    await expect(result(page)).toHaveText('1 of 4 threads');
+    await expect.poll(() => highlights(page)).toBe(1);
+    await page.getByRole('button', { name: 'Show filters' }).click();
+    await expect(filterChip(page, 'Include resolved 0')).toBeVisible();
+
+    // Also across the segments of a path
+    await search(page).fill('glossary/acc');
+    await expect(threads(page)).toHaveCount(1);
     await expect.poll(() => highlights(page)).toBe(1);
 
     await search(page).fill('nothing like this');
     await expect(page.getByText('No comments match.')).toBeVisible();
-    await page.getByRole('button', { name: 'Clear search and filters' }).click();
-    await expect(search(page)).toHaveValue('');
+    await search(page).fill('');
     await expect(threads(page)).toHaveCount(3);
     await expect.poll(() => highlights(page)).toBe(0);
 
-    // Mine: started or replied to
+    // Participated: started or replied to
     const cite = threads(page).filter({ hasText: 'Cite ISO' });
     await cite.getByPlaceholder('Reply…').fill('Will do.');
     await cite.getByRole('button', { name: 'Reply' }).click();
     await expect(cite).toContainText('Will do.');
-    await page.getByRole('button', { name: 'Show filters' }).click();
-    await page.locator('.comments-filters .v-chip').filter({ hasText: 'Mine' }).click();
+    await expect(filterChip(page, 'Not yet 1')).toBeVisible();
+    await filterChip(page, 'Participated 2').click();
     await expect(threads(page)).toHaveCount(2);
     await expect(threads(page).filter({ hasText: 'Merge?' })).toHaveCount(0);
 
     // Closed, the filters show as chips
     await page.getByRole('button', { name: 'Hide filters' }).click();
-    await expect(page.locator('.v-field .v-badge__badge')).toHaveText('1');
-    await page.getByRole('button', { name: 'Remove the filter Mine' }).click();
+    await expect(badge(page)).toHaveText('1');
+    await page.getByRole('button', { name: 'Remove the filter You: Participated' }).click();
     await expect(threads(page)).toHaveCount(3);
 
     await page.getByRole('button', { name: 'Show filters' }).click();
-    await page.locator('.comments-filters .v-chip').filter({ hasText: 'Outdated' }).click();
+    await filterChip(page, 'Outdated 1').click();
     await expect(threads(page)).toHaveCount(1);
     await expect(threads(page)).toContainText('Merge?');
     await page.getByRole('button', { name: 'Clear filters' }).click();
     await expect(threads(page)).toHaveCount(3);
 
-    // A folder, then the resolved threads in it
-    await page.getByRole('combobox', { name: 'File or folder' }).click();
-    await page.getByRole('option', { name: 'glossary/', exact: true }).click();
+    // Several files and folders, then also the resolved threads in them
+    await page.getByRole('combobox', { name: 'Files / Folders' }).click();
+    await pathCheckbox(page, /^glossary\s*2$/).check();
     await expect(threads(page)).toHaveCount(2);
-    await page.getByRole('button', { name: 'Hide filters' }).click();
-    await expect(page.locator('.comments-filter')).toHaveText('glossary');
-    await status(page, 'Resolved 1').click();
-    await expect(threads(page)).toHaveCount(1);
-    await expect(result(page)).toHaveText('1 of 1 resolved threads');
+    // A folder includes its files
+    await expect(pathCheckbox(page, /^accuracy\.yaml\s*1$/)).toBeChecked();
+    await pathCheckbox(page, /^README\.md\s*1$/).check();
+    await expect(threads(page)).toHaveCount(3);
+    await page.keyboard.press('Escape');
+    await filterChip(page, 'Include resolved 1').click();
+    await expect(threads(page)).toHaveCount(4);
+    await expect(result(page)).toHaveText('4 of 4 threads');
 
-    // Keeps the status
-    await page.getByRole('button', { name: 'Clear all' }).click();
+    await page.getByRole('button', { name: 'Hide filters' }).click();
+    await expect(badge(page)).toHaveText('2');
+    await expect(
+      page.getByRole('button', { name: 'Remove the filter Include resolved' }),
+    ).toBeVisible();
+    await expect(page.locator('.comments-filter')).toHaveText(['glossary', 'README.md']);
+
+    // Also hides the resolved threads again
+    await page.getByRole('button', { name: 'Clear filters' }).click();
     await expect(page.locator('.comments-filter')).toHaveCount(0);
-    await expect(status(page, 'Resolved 1')).toHaveClass(/v-btn--active/);
+    await expect(threads(page)).toHaveCount(3);
+    await expect(badge(page)).toBeHidden();
+  });
+
+  test('deleted comments keep their author searchable', async ({ page, api }) => {
+    const started = thread({ id: 't1', path: FILE, body: 'Gone', author: OTHER });
+    const [first] = started.comments;
+    // A deleted comment with a reply after it stays as a placeholder
+    started.comments = [
+      { ...first, deleted: true },
+      { ...first, id: 't1-c2', author: REPLIER, body: 'A reply' },
+    ];
+    api.threads = [started];
+    await openWorkspace(page);
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    await search(page).fill('mmohr');
+    await expect(threads(page)).toHaveCount(1);
+    await search(page).fill('gone');
+    await expect(threads(page)).toHaveCount(0);
   });
 
   test('switching tabs keeps the filters, a comment count replaces them', async ({ page, api }) => {
     api.threads = [
       thread({ id: 't1', path: FILE, body: 'On accuracy', author: OTHER }),
       thread({ id: 't2', path: FILE, body: 'Done', author: OTHER, status: 'resolved' }),
-      thread({ id: 't3', path: '/README.md', body: 'On the readme' }),
+      thread({ id: 't3', path: '/README.md', body: 'On the readme', status: 'resolved' }),
     ];
     await openWorkspace(page);
     await page.getByRole('tab', { name: /Comments/ }).click();
     await search(page).fill('readme');
-    await status(page, 'All 1').click();
+    await page.getByRole('button', { name: 'Show filters' }).click();
+    await filterChip(page, 'Include resolved 1').click();
     await expect(threads(page)).toHaveCount(1);
 
     await page.getByRole('tab', { name: 'Files' }).click();
@@ -717,8 +763,6 @@ test.describe('Comments search and filters', () => {
     await row(page, 'glossary').click();
     await row(page, 'accuracy.yaml').locator('.comment-count').click();
     await expect(search(page)).toHaveValue('');
-    await expect(page.locator('.comments-filter')).toHaveText(SHOWN);
-    await expect(status(page, 'Open 1')).toHaveClass(/v-btn--active/);
     await expect(threads(page)).toHaveCount(1);
     await expect(threads(page)).toContainText('On accuracy');
   });

@@ -6,8 +6,14 @@ import { useWorkspacesStore } from './workspaces';
 import { EVENTS, on, workspaceSession } from '@/services/events';
 import commentService from '@/services/comment.service';
 
-// The filters of the comments pane, besides `path`
-const getDefaultFilters = () => ({ query: '', status: 'open', mine: false, outdated: false });
+// The filters of the comments pane, besides `paths`; `null` doesn't filter
+const getDefaultFilters = () => ({
+  query: '',
+  // Only open threads, unless resolved ones are included
+  resolved: false,
+  participation: null,
+  outdated: false,
+});
 
 const getDefaults = () => ({
   // The threads of the current workspace, newest first
@@ -19,9 +25,9 @@ const getDefaults = () => ({
   // Unsent replies by thread id, kept while their thread isn't shown
   drafts: {},
   filters: getDefaultFilters(),
-  // The side pane shows the files or the comments; `path` limits the comments to a file or folder
+  // The side pane shows the files or the comments; `paths` limits the comments to files or folders
   pane: 'files',
-  path: null,
+  paths: [],
 });
 
 const getWorkspaceId = () => useWorkspacesStore().currentWorkspace?.id;
@@ -47,41 +53,65 @@ export function isOwnAuthor(author) {
 }
 
 /** Threads the user started or replied to. */
-const isMine = (thread) =>
+export const isMine = (thread) =>
   isOwnAuthor(thread.created_by) || thread.comments.some((comment) => isOwnAuthor(comment.author));
 
 /** Whether the path, an author or a comment of the thread contains `query` (lower case). */
 const matchesQuery = (thread, query) =>
   [
     thread.path,
-    ...thread.comments
-      .filter((comment) => !comment.deleted)
-      .flatMap((comment) => [comment.author.username, comment.body]),
+    // Deleted comments still show their author
+    ...thread.comments.flatMap((comment) => [
+      comment.author.username,
+      comment.deleted ? null : comment.body,
+    ]),
   ].some((text) => text?.toLowerCase().includes(query));
 
 /** Whether `path` is `base` itself or lies in the folder `base`. */
 export const isWithin = (path, base) => path === base || path.startsWith(`${base}/`);
 
+/** Per filter group: the test a thread must pass, or null while the group doesn't filter. */
+const FILTER_TESTS = {
+  status: ({ filters }) => !filters.resolved && ((thread) => thread.status === 'open'),
+  participation: ({ filters }) =>
+    filters.participation &&
+    ((thread) => isMine(thread) === (filters.participation === 'participated')),
+  outdated: ({ filters }) => filters.outdated && ((thread) => thread.outdated),
+  paths: ({ paths }) =>
+    paths.length > 0 && ((thread) => paths.some((path) => isWithin(thread.path, path))),
+};
+
 export const useCommentsStore = defineStore('comments', {
   state: () => getDefaults(),
 
   getters: {
-    /** The threads that match the search and filters of the comments pane, of any status. */
-    shownThreads: (state) => {
-      const { mine, outdated } = state.filters;
+    /** The threads that match the search and every filter group except `except`. */
+    matching: (state) => (except) => {
       const query = state.filters.query?.trim().toLowerCase();
+      const tests = Object.entries(FILTER_TESTS)
+        .filter(([group]) => group !== except)
+        .map(([, test]) => test(state))
+        .filter(Boolean);
       return state.threads.filter(
-        (thread) =>
-          (!state.path || isWithin(thread.path, state.path)) &&
-          (!mine || isMine(thread)) &&
-          (!outdated || thread.outdated) &&
-          (!query || matchesQuery(thread, query)),
+        (thread) => (!query || matchesQuery(thread, query)) && tests.every((test) => test(thread)),
       );
     },
 
-    /** The number of filters set, not counting the search and the status. */
-    filterCount: (state) =>
-      [state.path, state.filters.mine, state.filters.outdated].filter(Boolean).length,
+    /** The threads the comments pane shows. */
+    shownThreads() {
+      return this.matching(null);
+    },
+
+    /** The number of filter groups that differ from their default, not counting the search. */
+    filterCount: (state) => {
+      const defaults = getDefaultFilters();
+      return [
+        state.filters.resolved !== defaults.resolved,
+        state.filters.participation !== defaults.participation,
+        state.filters.outdated !== defaults.outdated,
+        state.paths.length > 0,
+      ].filter(Boolean).length;
+    },
 
     isFiltered() {
       return this.filterCount > 0 || Boolean(this.filters.query?.trim());
@@ -173,7 +203,7 @@ export const useCommentsStore = defineStore('comments', {
       // All open comments there, also when other filters were set
       this.filters = getDefaultFilters();
       this.pane = 'comments';
-      this.path = path;
+      this.paths = path ? [path] : [];
     },
 
     /** Add a thread, or replace it with a newer version. */
@@ -201,16 +231,18 @@ export const useCommentsStore = defineStore('comments', {
 
     /** The file filter follows a renamed file or folder. */
     movePath(oldPath, newPath) {
-      if (this.path && oldPath && newPath && isWithin(this.path, oldPath)) {
-        this.path = newPath + this.path.slice(oldPath.length);
+      if (!oldPath || !newPath) {
+        return;
       }
+      this.paths = this.paths.map((path) =>
+        isWithin(path, oldPath) ? newPath + path.slice(oldPath.length) : path,
+      );
     },
 
-    /** Remove the filters, and with `search` also the search. */
-    clearFilters(search = false) {
-      this.path = null;
-      const { status, query } = this.filters;
-      this.filters = { ...getDefaultFilters(), status, query: search ? '' : query };
+    /** Reset the filters to their defaults, keeping the search. */
+    clearFilters() {
+      this.paths = [];
+      this.filters = { ...getDefaultFilters(), query: this.filters.query };
     },
 
     /** Run a request that answers with a thread (or null when it was deleted) and apply it. */

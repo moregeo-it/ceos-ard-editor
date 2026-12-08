@@ -113,6 +113,7 @@ export default {
 <style>
 :root {
   --ceos-primary: #3e5265;
+  --ceos-highlight: rgba(255, 213, 79, 0.35);
 }
 #app,
 #app > * {
@@ -141,6 +142,9 @@ a:hover {
 }
 
 @media (prefers-color-scheme: dark) {
+  :root {
+    --ceos-highlight: rgba(255, 213, 79, 0.2);
+  }
   .text-subtle {
     color: rgba(255, 255, 255, 0.6);
   }
