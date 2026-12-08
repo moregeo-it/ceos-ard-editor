@@ -205,6 +205,7 @@ test.describe('Workspace types', () => {
     const dialog = await openCreateDialog(page);
 
     await expect(dialog.getByLabel('What do you want to edit?')).toHaveCount(0);
+    await expect(page.getByRole('group', { name: 'Type' })).toHaveCount(0);
     await expect(page.locator('.v-card').filter({ hasText: 'NRB review' })).not.toContainText(
       'CEOS-ARD',
     );
@@ -260,6 +261,43 @@ test.describe('Workspace types', () => {
       title: 'Other review',
       description: null,
     });
+  });
+
+  test('filters the workspaces by type, status and owner', async ({ page, api }) => {
+    api.types.push(OTHER_TYPE);
+    const [nrb] = api.workspaces;
+    api.workspaces.push(
+      { ...nrb, id: 'ws-2', title: 'SR review', status: 'archived' },
+      { ...nrb, id: 'ws-3', title: 'Other draft', type: 'other' },
+      { ...nrb, id: 'ws-4', title: 'Shared review', viewer_role: 'readonly', owner_username: 'mm' },
+    );
+    await openWorkspaces(page);
+    const cards = page.locator('.workspace-card');
+    const option = (group, name) =>
+      page.getByRole('group', { name: group }).getByRole('button', { name });
+
+    // Active ones of everybody, and each count follows the other filters
+    await expect(cards).toHaveCount(3);
+    await expect(option('Type', 'CEOS-ARD 2')).toBeVisible();
+    await expect(option('Type', 'Other Specification 1')).toBeVisible();
+    await expect(option('Status', 'Archived 1')).toBeVisible();
+    await expect(option('Owner', 'Others 1')).toBeVisible();
+
+    await option('Type', 'Other Specification 1').click();
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toContainText('Other draft');
+    await expect(option('Status', 'Archived 0')).toBeVisible();
+
+    await option('Type', 'All 3').click();
+    await option('Owner', 'Others 1').click();
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toContainText('Shared review');
+
+    await option('Status', 'Archived 0').click();
+    await expect(page.getByText('No archived workspaces')).toBeVisible();
+    await expect(page.getByText('Your other workspaces are hidden by the filters.')).toBeVisible();
+    await page.getByRole('button', { name: 'Show all workspaces' }).click();
+    await expect(cards).toHaveCount(4);
   });
 
   test('switching the type clears the selection of the previous type', async ({ page, api }) => {
@@ -350,7 +388,10 @@ test.describe('Live updates', () => {
   test('a workspace shared with the user appears and goes again', async ({ page, api }) => {
     const stream = await userStream(page);
     await openList(page, stream);
-    await page.getByRole('button', { name: /^Shared/ }).click();
+    await page
+      .getByRole('group', { name: 'Owner' })
+      .getByRole('button', { name: /^Others/ })
+      .click();
 
     share(api);
     stream.send({
