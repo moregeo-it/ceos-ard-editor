@@ -81,7 +81,7 @@
                 tabindex="0"
                 aria-labelledby="comments-paths-label"
                 class="comments-paths"
-                @keydown.enter.space.prevent="pathsMenu = !pathsMenu"
+                @keydown.enter.space.self.prevent="pathsMenu = !pathsMenu"
               >
                 <template #default="{ props: fieldProps }">
                   <div v-bind="fieldProps" class="d-flex flex-wrap align-center ga-1">

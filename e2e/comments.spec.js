@@ -724,6 +724,30 @@ test.describe('Comments search and filters', () => {
     await expect(badge(page)).toBeHidden();
   });
 
+  test('the keyboard removes a file or folder from the filter', async ({ page, api }) => {
+    api.threads = [
+      thread({ id: 't1', path: FILE, body: 'On accuracy' }),
+      thread({ id: 't2', path: '/README.md', body: 'On the readme' }),
+    ];
+    await openWorkspace(page);
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    await page.getByRole('button', { name: 'Show filters' }).click();
+    await page.getByRole('combobox', { name: 'Files / Folders' }).click();
+    await pathCheckbox(page, /^glossary\s*1$/).check();
+    await page.keyboard.press('Escape');
+    await expect(threads(page)).toHaveCount(1);
+
+    await page.getByRole('button', { name: 'Remove the filter glossary/' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(threads(page)).toHaveCount(2);
+    await expect(page.locator('.comments-paths-menu')).toBeHidden();
+
+    // The field itself still opens the menu
+    await page.getByRole('combobox', { name: 'Files / Folders' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.comments-paths-menu')).toBeVisible();
+  });
+
   test('deleted comments keep their author searchable', async ({ page, api }) => {
     const started = thread({ id: 't1', path: FILE, body: 'Gone', author: OTHER });
     const [first] = started.comments;
