@@ -5,7 +5,7 @@
       <v-text-field
         v-model="filesStore.searchQuery"
         :prepend-inner-icon="icons.search"
-        label="Search files and folders..."
+        label="Search files and folders…"
         density="compact"
         variant="outlined"
         hide-details

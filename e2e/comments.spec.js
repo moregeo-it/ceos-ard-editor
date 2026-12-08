@@ -389,7 +389,7 @@ test.describe('Comments', () => {
   test('the comment badge shows its own tooltip, not the path', async ({ page, api }) => {
     api.threads = [thread({ path: FILE, body: 'On accuracy' })];
     await openWorkspace(page);
-    await page.getByRole('textbox', { name: 'Search files and folders...' }).fill('accuracy');
+    await page.getByRole('textbox', { name: 'Search files and folders…' }).fill('accuracy');
     const result = page.locator('.file-tree-row').filter({ hasText: 'accuracy.yaml' });
     const tooltips = page.locator('.v-tooltip .v-overlay__content');
 
@@ -404,7 +404,7 @@ test.describe('Comments', () => {
   test('comment on a search result that the tree has not loaded', async ({ page, api }) => {
     api.threads = [thread({ path: FILE, body: 'On accuracy' })];
     await openWorkspace(page);
-    await page.getByRole('textbox', { name: 'Search files and folders...' }).fill('accuracy');
+    await page.getByRole('textbox', { name: 'Search files and folders…' }).fill('accuracy');
     await page
       .locator('.file-tree-row')
       .filter({ hasText: 'accuracy.yaml' })

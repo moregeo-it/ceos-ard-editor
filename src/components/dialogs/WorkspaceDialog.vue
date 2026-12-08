@@ -67,7 +67,7 @@
             v-model="formData.description"
             persistent-counter
             label="Description (Optional)"
-            placeholder="Describe the purpose of this workspace..."
+            placeholder="Describe the purpose of this workspace…"
             variant="outlined"
             :prepend-inner-icon="icons.text"
             rows="3"

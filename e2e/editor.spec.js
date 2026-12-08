@@ -482,15 +482,13 @@ test.describe('Editor', () => {
   test('search finds files by content', async ({ page }) => {
     await openWorkspace(page);
 
-    await page
-      .getByRole('textbox', { name: 'Search files and folders...' })
-      .fill('machine readable');
+    await page.getByRole('textbox', { name: 'Search files and folders…' }).fill('machine readable');
     await expect(row(page, 'metadata-machine-readable.yaml')).toBeVisible();
     await expect(row(page, 'unused.yaml')).toHaveCount(0);
     await expect(page.locator('.file-tree')).toContainText('Metadata shall be machine readable.');
 
     // Too short to search: the tree again
-    await page.getByRole('textbox', { name: 'Search files and folders...' }).fill('ma');
+    await page.getByRole('textbox', { name: 'Search files and folders…' }).fill('ma');
     await expect(row(page, 'pfs')).toBeVisible();
     await expect(row(page, 'metadata-machine-readable.yaml')).toHaveCount(0);
   });
@@ -505,7 +503,7 @@ test.describe('Editor', () => {
       await route.fallback();
     });
     await openWorkspace(page);
-    const search = page.getByRole('textbox', { name: 'Search files and folders...' });
+    const search = page.getByRole('textbox', { name: 'Search files and folders…' });
 
     const results = page.locator('.file-tree-row').filter({ hasText: 'document.yaml' });
     const slow = page.waitForRequest((request) => request.url().includes('machine'));
@@ -533,7 +531,7 @@ test.describe('Editor', () => {
   test('search results and tabs tell files of the same name apart', async ({ page }) => {
     await openWorkspace(page);
 
-    await page.getByRole('textbox', { name: 'Search files and folders...' }).fill('document');
+    await page.getByRole('textbox', { name: 'Search files and folders…' }).fill('document');
     const results = page.locator('.file-tree-row').filter({ hasText: 'document.yaml' });
     await expect(results.locator('.file-tree-folder-path')).toHaveText(['pfs/NRB', 'pfs/SR']);
 

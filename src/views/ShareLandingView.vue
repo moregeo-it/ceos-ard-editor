@@ -6,7 +6,7 @@
           <v-card-text>
             <template v-if="loading">
               <v-progress-circular indeterminate size="64" color="primary" class="mb-4" />
-              <p class="text-body-1 text-medium-emphasis">Checking share link...</p>
+              <p class="text-body-1 text-medium-emphasis">Checking share link…</p>
             </template>
 
             <template v-else-if="preview">

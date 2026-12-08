@@ -25,8 +25,8 @@
             <p class="text-body-1 text-medium-emphasis">
               {{
                 error
-                  ? 'Redirecting to login...'
-                  : 'Please wait while we complete your authentication...'
+                  ? 'Redirecting to login…'
+                  : 'Please wait while we complete your authentication…'
               }}
             </p>
           </v-card-text>
