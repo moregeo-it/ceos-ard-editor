@@ -45,8 +45,9 @@ export default {
         return this.commentsStore.pane;
       },
       set(pane) {
+        // Keeps the search and filters, unlike showComments()
         if (pane === 'comments') {
-          this.commentsStore.showComments(this.commentsStore.path);
+          this.commentsStore.pane = 'comments';
         } else {
           this.commentsStore.showFiles();
         }

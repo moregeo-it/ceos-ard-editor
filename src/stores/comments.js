@@ -1,9 +1,13 @@
 import { defineStore } from 'pinia';
 
+import { useAuthStore } from './auth';
 import { useWorkspacesStore } from './workspaces';
 
 import { EVENTS, on, workspaceSession } from '@/services/events';
 import commentService from '@/services/comment.service';
+
+// The filters of the comments pane, besides `path`
+const getDefaultFilters = () => ({ query: '', status: 'open', mine: false, outdated: false });
 
 const getDefaults = () => ({
   // The threads of the current workspace, newest first
@@ -14,6 +18,7 @@ const getDefaults = () => ({
   loadFailed: false,
   // Unsent replies by thread id, kept while their thread isn't shown
   drafts: {},
+  filters: getDefaultFilters(),
   // The side pane shows the files or the comments; `path` limits the comments to a file or folder
   pane: 'files',
   path: null,
@@ -35,6 +40,25 @@ function touch(threadId) {
   changedAt.set(threadId, ++revision);
 }
 
+/** Whether the user wrote a comment: by GitHub ID like the server, by user ID while it's unknown. */
+export function isOwnAuthor(author) {
+  const { githubId, userId } = useAuthStore();
+  return githubId ? author?.github_id === githubId : author?.user_id === userId;
+}
+
+/** Threads the user started or replied to. */
+const isMine = (thread) =>
+  isOwnAuthor(thread.created_by) || thread.comments.some((comment) => isOwnAuthor(comment.author));
+
+/** Whether the path, an author or a comment of the thread contains `query` (lower case). */
+const matchesQuery = (thread, query) =>
+  [
+    thread.path,
+    ...thread.comments
+      .filter((comment) => !comment.deleted)
+      .flatMap((comment) => [comment.author.username, comment.body]),
+  ].some((text) => text?.toLowerCase().includes(query));
+
 /** Whether `path` is `base` itself or lies in the folder `base`. */
 export const isWithin = (path, base) => path === base || path.startsWith(`${base}/`);
 
@@ -42,11 +66,26 @@ export const useCommentsStore = defineStore('comments', {
   state: () => getDefaults(),
 
   getters: {
-    /** The threads the comments pane shows. */
-    shownThreads: (state) =>
-      state.path
-        ? state.threads.filter((thread) => isWithin(thread.path, state.path))
-        : state.threads,
+    /** The threads that match the search and filters of the comments pane, of any status. */
+    shownThreads: (state) => {
+      const { mine, outdated } = state.filters;
+      const query = state.filters.query?.trim().toLowerCase();
+      return state.threads.filter(
+        (thread) =>
+          (!state.path || isWithin(thread.path, state.path)) &&
+          (!mine || isMine(thread)) &&
+          (!outdated || thread.outdated) &&
+          (!query || matchesQuery(thread, query)),
+      );
+    },
+
+    /** The number of filters set, not counting the search and the status. */
+    filterCount: (state) =>
+      [state.path, state.filters.mine, state.filters.outdated].filter(Boolean).length,
+
+    isFiltered() {
+      return this.filterCount > 0 || Boolean(this.filters.query?.trim());
+    },
 
     openThreads: (state) =>
       state.threads.filter((thread) => thread.status === 'open' && !thread.outdated),
@@ -131,6 +170,8 @@ export const useCommentsStore = defineStore('comments', {
 
     /** Switch the side pane to the comments, of one file or folder, or of the whole workspace. */
     showComments(path = null) {
+      // All open comments there, also when other filters were set
+      this.filters = getDefaultFilters();
       this.pane = 'comments';
       this.path = path;
     },
@@ -163,6 +204,13 @@ export const useCommentsStore = defineStore('comments', {
       if (this.path && oldPath && newPath && isWithin(this.path, oldPath)) {
         this.path = newPath + this.path.slice(oldPath.length);
       }
+    },
+
+    /** Remove the filters, and with `search` also the search. */
+    clearFilters(search = false) {
+      this.path = null;
+      const { status, query } = this.filters;
+      this.filters = { ...getDefaultFilters(), status, query: search ? '' : query };
     },
 
     /** Run a request that answers with a thread (or null when it was deleted) and apply it. */

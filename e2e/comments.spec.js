@@ -77,7 +77,7 @@ test.describe('Comments', () => {
     await expect(threads(page)).toHaveCount(0);
     await expect(page.getByText('No open comments.')).toBeVisible();
 
-    await page.getByLabel('Resolved (1)').check();
+    await page.getByRole('button', { name: 'Resolved 1', exact: true }).click();
     await expect(threads(page)).toContainText('Resolved by jdoe');
     await threads(page).getByRole('button', { name: 'Reopen thread' }).click();
     await expect(threads(page).getByText('Resolved', { exact: true })).toHaveCount(0);
@@ -357,7 +357,7 @@ test.describe('Comments', () => {
     expect(await page.evaluate(() => window.hacked)).toBeUndefined();
   });
 
-  test('the comments filter names the file, and shows all again', async ({ page, api }) => {
+  test('the file filter names the file, and shows all again', async ({ page, api }) => {
     api.threads = [
       thread({ path: FILE, body: 'On accuracy' }),
       thread({ id: 'thread-2', path: '/README.md', body: 'On the readme' }),
@@ -366,9 +366,7 @@ test.describe('Comments', () => {
     await row(page, 'glossary').click();
     await row(page, 'accuracy.yaml').locator('.comment-count').click();
 
-    await expect(page.locator('.comments-filter')).toContainText(
-      `Showing only comments on ${SHOWN} Show all`,
-    );
+    await expect(page.locator('.comments-filter')).toHaveText(SHOWN);
     await expect(threads(page)).toHaveCount(1);
     // Next to the file itself
     await expect(page.locator('.editor-tabs .v-tab--selected')).toContainText('accuracy.yaml');
@@ -381,7 +379,7 @@ test.describe('Comments', () => {
       page.locator('.v-tooltip .v-overlay__content').filter({ hasText: 'Open in the editor' }),
     ).toBeVisible();
 
-    await page.getByRole('button', { name: 'Show all' }).click();
+    await page.getByRole('button', { name: `Remove the filter ${SHOWN}` }).click();
     await expect(page.locator('.comments-filter')).toHaveCount(0);
     await expect(threads(page)).toHaveCount(2);
   });
@@ -441,7 +439,7 @@ test.describe('Comments', () => {
     expect(api.threads.find((t) => t.comments[0].body === 'From the editor').path).toBe(FILE);
 
     // The bar counts the open threads, and shows those of the file only
-    await page.getByRole('button', { name: 'Show all' }).click();
+    await page.getByRole('button', { name: `Remove the filter ${SHOWN}` }).click();
     await expect(threads(page)).toHaveCount(2);
     await page.getByRole('button', { name: /^Comments 1/ }).click();
     await page
@@ -524,7 +522,7 @@ test.describe('Comments', () => {
       }),
     );
     await expect(threads(page)).toHaveCount(0);
-    await page.getByLabel('Resolved (1)').check();
+    await page.getByRole('button', { name: 'All 1', exact: true }).click();
     await expect(threads(page).getByPlaceholder('Reply…')).toHaveValue('Half a reply');
 
     await threads(page).getByRole('button', { name: 'Reply' }).click();
@@ -613,6 +611,116 @@ test.describe('Comments', () => {
       page.getByText('A share link gave you more access to this workspace.'),
     ).toBeVisible();
     await expect(page.getByText('The owner changed your access')).toHaveCount(0);
+  });
+});
+
+test.describe('Comments search and filters', () => {
+  const search = (page) => page.getByRole('textbox', { name: 'Search comments...' });
+  const status = (page, name) => page.getByRole('button', { name, exact: true });
+  const result = (page) => page.getByText(/^\d+ of \d+ .*threads$/);
+  const highlights = (page) =>
+    page.evaluate(() => CSS.highlights.get('comments-search')?.size ?? 0);
+
+  test('search, status and filters narrow the threads', async ({ page, api }) => {
+    api.threads = [
+      thread({ id: 't1', path: FILE, body: 'Cite ISO 19157 here', author: OTHER }),
+      thread({ id: 't2', path: '/README.md', body: 'Typo in the title' }),
+      thread({
+        id: 't3',
+        path: '/glossary/gone.yaml',
+        body: 'Merge?',
+        author: OTHER,
+        outdated: true,
+      }),
+      thread({ id: 't4', path: FILE, body: 'Done', author: OTHER, status: 'resolved' }),
+    ];
+    await openWorkspace(page);
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    await expect(threads(page)).toHaveCount(3);
+    await expect(status(page, 'Open 3')).toBeVisible();
+    await expect(status(page, 'Resolved 1')).toBeVisible();
+    await expect(status(page, 'All 4')).toBeVisible();
+    await expect(result(page)).toHaveCount(0);
+
+    // Case-insensitive, with the matches highlighted and the counts following
+    await search(page).fill('iso');
+    await expect(threads(page)).toHaveCount(1);
+    await expect(threads(page)).toContainText('Cite ISO 19157 here');
+    await expect(result(page)).toHaveText('1 of 3 open threads');
+    await expect(status(page, 'Resolved 0')).toBeVisible();
+    await expect.poll(() => highlights(page)).toBe(1);
+
+    await search(page).fill('nothing like this');
+    await expect(page.getByText('No comments match.')).toBeVisible();
+    await page.getByRole('button', { name: 'Clear search and filters' }).click();
+    await expect(search(page)).toHaveValue('');
+    await expect(threads(page)).toHaveCount(3);
+    await expect.poll(() => highlights(page)).toBe(0);
+
+    // Mine: started or replied to
+    const cite = threads(page).filter({ hasText: 'Cite ISO' });
+    await cite.getByPlaceholder('Reply…').fill('Will do.');
+    await cite.getByRole('button', { name: 'Reply' }).click();
+    await expect(cite).toContainText('Will do.');
+    await page.getByRole('button', { name: 'Show filters' }).click();
+    await page.locator('.comments-filters .v-chip').filter({ hasText: 'Mine' }).click();
+    await expect(threads(page)).toHaveCount(2);
+    await expect(threads(page).filter({ hasText: 'Merge?' })).toHaveCount(0);
+
+    // Closed, the filters show as chips
+    await page.getByRole('button', { name: 'Hide filters' }).click();
+    await expect(page.locator('.v-field .v-badge__badge')).toHaveText('1');
+    await page.getByRole('button', { name: 'Remove the filter Mine' }).click();
+    await expect(threads(page)).toHaveCount(3);
+
+    await page.getByRole('button', { name: 'Show filters' }).click();
+    await page.locator('.comments-filters .v-chip').filter({ hasText: 'Outdated' }).click();
+    await expect(threads(page)).toHaveCount(1);
+    await expect(threads(page)).toContainText('Merge?');
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(threads(page)).toHaveCount(3);
+
+    // A folder, then the resolved threads in it
+    await page.getByRole('combobox', { name: 'File or folder' }).click();
+    await page.getByRole('option', { name: 'glossary/', exact: true }).click();
+    await expect(threads(page)).toHaveCount(2);
+    await page.getByRole('button', { name: 'Hide filters' }).click();
+    await expect(page.locator('.comments-filter')).toHaveText('glossary');
+    await status(page, 'Resolved 1').click();
+    await expect(threads(page)).toHaveCount(1);
+    await expect(result(page)).toHaveText('1 of 1 resolved threads');
+
+    // Keeps the status
+    await page.getByRole('button', { name: 'Clear all' }).click();
+    await expect(page.locator('.comments-filter')).toHaveCount(0);
+    await expect(status(page, 'Resolved 1')).toHaveClass(/v-btn--active/);
+  });
+
+  test('switching tabs keeps the filters, a comment count replaces them', async ({ page, api }) => {
+    api.threads = [
+      thread({ id: 't1', path: FILE, body: 'On accuracy', author: OTHER }),
+      thread({ id: 't2', path: FILE, body: 'Done', author: OTHER, status: 'resolved' }),
+      thread({ id: 't3', path: '/README.md', body: 'On the readme' }),
+    ];
+    await openWorkspace(page);
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    await search(page).fill('readme');
+    await status(page, 'All 1').click();
+    await expect(threads(page)).toHaveCount(1);
+
+    await page.getByRole('tab', { name: 'Files' }).click();
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    await expect(search(page)).toHaveValue('readme');
+    await expect(threads(page)).toHaveCount(1);
+
+    await page.getByRole('tab', { name: 'Files' }).click();
+    await row(page, 'glossary').click();
+    await row(page, 'accuracy.yaml').locator('.comment-count').click();
+    await expect(search(page)).toHaveValue('');
+    await expect(page.locator('.comments-filter')).toHaveText(SHOWN);
+    await expect(status(page, 'Open 1')).toHaveClass(/v-btn--active/);
+    await expect(threads(page)).toHaveCount(1);
+    await expect(threads(page)).toContainText('On accuracy');
   });
 });
 

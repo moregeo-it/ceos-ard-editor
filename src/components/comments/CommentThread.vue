@@ -154,8 +154,7 @@
 </template>
 
 <script>
-import { useAuthStore } from '@/stores/auth';
-import { useCommentsStore } from '@/stores/comments';
+import { isOwnAuthor, useCommentsStore } from '@/stores/comments';
 import { useEditorStore } from '@/stores/editor';
 import { useNotificationsStore } from '@/stores/notifications';
 import { useWorkspacesStore } from '@/stores/workspaces';
@@ -236,10 +235,8 @@ export default {
         : '';
     },
 
-    // By GitHub ID like the server, while it is known (sessions stored by older editors lack it)
     isOwn(comment) {
-      const { githubId, userId } = useAuthStore();
-      return githubId ? comment.author.github_id === githubId : comment.author.user_id === userId;
+      return isOwnAuthor(comment.author);
     },
 
     // Authors edit and delete their own comments; the owner deletes any
