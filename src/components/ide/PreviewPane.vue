@@ -372,6 +372,18 @@ export default {
     'problemsStore.build'() {
       this.problemsOpen = null;
     },
+    // A hidden iframe reads as unscrolled and can't be scrolled, so before hiding and once shown again
+    async showProblems(shown) {
+      const win = this.$refs.iframe?.contentWindow;
+      if (shown) {
+        if (win && this.previewHtml && !this.restoringScroll) {
+          this.previewStore.setScrollPosition(win.scrollX, win.scrollY);
+        }
+        return;
+      }
+      await this.$nextTick();
+      this.$refs.iframe?.contentWindow?.scrollTo(...this.previewStore.scrollPosition);
+    },
     // Before the iframe is hidden and recreated
     isGenerating(generating) {
       if (generating) {
@@ -461,8 +473,8 @@ export default {
     // Read from the editor, as WebKit runs no listeners in the preview
     saveScrollPosition() {
       const win = this.$refs.iframe?.contentWindow;
-      // Until restored, a recreated iframe reads as unscrolled
-      if (win && this.previewHtml && !this.restoringScroll) {
+      // Until restored, a recreated iframe reads as unscrolled, as does one the problems hide
+      if (win && this.previewHtml && !this.restoringScroll && !this.showProblems) {
         this.previewStore.setScrollPosition(win.scrollX, win.scrollY);
       }
     },
