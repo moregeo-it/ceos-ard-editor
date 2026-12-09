@@ -262,12 +262,21 @@ export default {
         };
       }
       return {
-        title: status === 'all' ? 'No workspaces' : `No ${status} workspaces`,
+        title: this.isFiltered ? 'No workspaces matching the selected criteria' : 'No workspaces',
         hint:
           this.listedWorkspaces.length > 0
             ? 'Your other workspaces are hidden by the filters.'
             : '',
       };
+    },
+  },
+
+  watch: {
+    typeOptions(options) {
+      const { type } = this.filters;
+      if (type !== 'all' && !options.some((option) => option.value === type)) {
+        this.filters.type = 'all';
+      }
     },
   },
 

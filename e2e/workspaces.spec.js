@@ -153,7 +153,7 @@ test.describe('Workspaces', () => {
     await page.route('http://localhost:8099/workspaces', failing);
     await openWorkspaces(page);
 
-    await expect(page.getByText('No active workspaces')).toBeVisible();
+    await expect(page.getByText('No workspaces matching the selected criteria')).toBeVisible();
     await expect(page.getByText('Create your first workspace')).toHaveCount(0);
   });
 });
@@ -294,7 +294,7 @@ test.describe('Workspace types', () => {
     await expect(cards).toContainText('Shared review');
 
     await option('Status', 'Archived 0').click();
-    await expect(page.getByText('No archived workspaces')).toBeVisible();
+    await expect(page.getByText('No workspaces matching the selected criteria')).toBeVisible();
     await expect(page.getByText('Your other workspaces are hidden by the filters.')).toBeVisible();
     await page.getByRole('button', { name: 'Show all workspaces' }).click();
     await expect(cards).toHaveCount(4);
@@ -406,6 +406,23 @@ test.describe('Live updates', () => {
 
     stream.send({ type: 'collaborator.revoked', workspace_id: 'ws-2', target_user_id: 'user-1' });
     await expect(card).toHaveCount(0);
+  });
+
+  test('the type filter resets when its last workspace goes', async ({ page, api }) => {
+    // A type that can't be chosen for new workspaces, only shown while a workspace has it
+    api.types.push({ ...api.types[0], id: 'old', title: 'Old Specification', available: false });
+    share(api);
+    api.workspaces[1].type = 'old';
+    const stream = await userStream(page);
+    await openList(page, stream);
+    const type = page.getByRole('group', { name: 'Type' });
+    await type.getByRole('button', { name: /^Old Specification/ }).click();
+    await expect(page.locator('.workspace-card')).toHaveCount(1);
+
+    stream.send({ type: 'collaborator.revoked', workspace_id: 'ws-2', target_user_id: 'user-1' });
+    await expect(type).toHaveCount(0);
+    await expect(page.locator('.workspace-card')).toHaveCount(1);
+    await expect(page.locator('.workspace-card')).toContainText('NRB review');
   });
 
   test('a workspace renamed in another tab is updated', async ({ page, api }) => {
