@@ -15,14 +15,24 @@
         @click:clear="clearSearch"
       >
         <template v-if="searchFilters.length > 0" #append-inner>
-          <v-btn
-            :icon="icons.filter"
-            :color="activeFilterCount > 0 ? 'primary' : undefined"
-            size="x-small"
-            variant="text"
-            :aria-label="showFilters ? 'Hide filters' : 'Show filters'"
-            @click.stop="showFilters = !showFilters"
-          />
+          <v-badge
+            :model-value="activeFilterCount > 0"
+            :content="activeFilterCount"
+            color="primary"
+            offset-x="2"
+            offset-y="2"
+          >
+            <v-btn
+              :icon="icons.filter"
+              :color="activeFilterCount > 0 || showFilters ? 'primary' : undefined"
+              :active="showFilters"
+              size="x-small"
+              variant="text"
+              :aria-label="showFilters ? 'Hide filters' : 'Show filters'"
+              :aria-expanded="String(showFilters)"
+              @click.stop="showFilters = !showFilters"
+            />
+          </v-badge>
         </template>
       </v-text-field>
       <div v-if="showFilters" class="pt-2">
@@ -46,7 +56,7 @@
     </div>
 
     <!-- File Tree -->
-    <div class="flex-grow-1 overflow-hidden pa-0 fill-height">
+    <div ref="list" class="flex-grow-1 overflow-hidden pa-0 fill-height">
       <FileTree
         ref="fileTree"
         v-if="treeItems.length > 0"
@@ -83,7 +93,12 @@ import FileContextMenu from './FileContextMenu.vue';
 import FileTree from './FileTree.vue';
 import { useTypesStore } from '@/stores/types';
 import { workspaceSession } from '@/services/events';
+import { clearHighlight, highlightMatches } from '@/utils/highlight';
 import { mdiFilterVariant, mdiFolderOutline, mdiMagnify } from '@mdi/js';
+
+// The search matches are highlighted in these parts of the results
+const SEARCHED = '.file-tree-name, .file-tree-excerpt';
+const HIGHLIGHT = 'files-search';
 
 export default {
   name: 'FilesPane',
@@ -155,6 +170,21 @@ export default {
     async activatedItems() {
       setTimeout(() => this.scrollToActivatedItem(), 250);
     },
+    'filesStore.searchedQuery'() {
+      this.scheduleHighlight();
+    },
+  },
+
+  mounted() {
+    // Results also change without a new search, e.g. when a file is renamed
+    this.observer = new MutationObserver(() => this.scheduleHighlight());
+    this.observer.observe(this.$refs.list, { childList: true, subtree: true, characterData: true });
+  },
+
+  beforeUnmount() {
+    this.observer.disconnect();
+    cancelAnimationFrame(this.highlightFrame);
+    clearHighlight(HIGHLIGHT);
   },
 
   async created() {
@@ -260,6 +290,17 @@ export default {
       } catch (error) {
         this.notificationsStore.error(`Search failed: ${error.message}`);
       }
+    },
+
+    scheduleHighlight() {
+      cancelAnimationFrame(this.highlightFrame);
+      this.highlightFrame = requestAnimationFrame(() =>
+        highlightMatches(
+          HIGHLIGHT,
+          this.$refs.list.querySelectorAll(SEARCHED),
+          this.filesStore.searchedQuery,
+        ),
+      );
     },
 
     async clearSearch() {

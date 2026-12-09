@@ -5,6 +5,7 @@ import { useWorkspacesStore } from './workspaces';
 
 import { EVENTS, on, workspaceSession } from '@/services/events';
 import commentService from '@/services/comment.service';
+import { markdownText } from '@/utils/markdown';
 
 // The filters of the comments pane, besides `paths`; `null` doesn't filter
 const getDefaultFilters = () => ({
@@ -56,14 +57,14 @@ export function isOwnAuthor(author) {
 export const isMine = (thread) =>
   isOwnAuthor(thread.created_by) || thread.comments.some((comment) => isOwnAuthor(comment.author));
 
-/** Whether the path, an author or a comment of the thread contains `query` (lower case). */
+/** Whether the path, an author, a comment as shown or a link URL contains `query` (lower case). */
 const matchesQuery = (thread, query) =>
   [
     thread.path,
     // Deleted comments still show their author
     ...thread.comments.flatMap((comment) => [
       comment.author.username,
-      comment.deleted ? null : comment.body,
+      comment.deleted ? null : markdownText(comment.body),
     ]),
   ].some((text) => text?.toLowerCase().includes(query));
 

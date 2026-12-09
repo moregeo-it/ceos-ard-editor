@@ -13,6 +13,8 @@ const getWorkspaceId = () => {
 const getDefaults = () => ({
   all: {},
   searchResults: null, // Search results
+  // The text the results were searched for, empty when only filtered
+  searchedQuery: '',
   isSearchLoading: false,
   isPathLoading: [],
   isFolderComplete: {},
@@ -229,13 +231,11 @@ export const useFilesStore = defineStore('files', {
       const isLatest = () => request === searchRequest && started === workspaceSession();
       this.isSearchLoading = true;
       try {
-        const files = await fileService.searchFiles(
-          getWorkspaceId(),
-          query.length >= 3 ? query : '',
-          filters,
-        );
+        const searched = query.length >= 3 ? query : '';
+        const files = await fileService.searchFiles(getWorkspaceId(), searched, filters);
         if (isLatest()) {
           this.searchResults = files.map(toFileTreeObject);
+          this.searchedQuery = searched;
         }
       } finally {
         if (isLatest()) {
@@ -248,6 +248,7 @@ export const useFilesStore = defineStore('files', {
     clearSearchResults() {
       searchRequest++;
       this.searchResults = null;
+      this.searchedQuery = '';
       this.isSearchLoading = false;
     },
 

@@ -33,3 +33,20 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
 export function renderMarkdown(text) {
   return DOMPurify.sanitize(marked.parse(text ?? ''), { ADD_ATTR: ['target'] });
 }
+
+const shownTexts = new Map();
+
+/** The text of Markdown as shown, without formatting, followed by the URLs of its links. */
+export function markdownText(text) {
+  let shown = shownTexts.get(text);
+  if (shown === undefined) {
+    const template = document.createElement('template');
+    template.innerHTML = renderMarkdown(text);
+    const links = [...template.content.querySelectorAll('a[href]')];
+    shown = [template.content.textContent, ...links.map((link) => link.getAttribute('href'))].join(
+      '\n',
+    );
+    shownTexts.set(text, shown);
+  }
+  return shown;
+}

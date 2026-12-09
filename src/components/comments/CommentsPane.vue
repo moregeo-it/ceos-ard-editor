@@ -225,6 +225,7 @@ import FilePath from '@/components/FilePath.vue';
 import { isMine, isWithin, useCommentsStore } from '@/stores/comments';
 import { useFilesStore } from '@/stores/files';
 import { COMMENTS_VISIBILITY_NOTE, canCommentOn, openCommentDialog } from '@/utils/comments';
+import { clearHighlight, highlightMatches } from '@/utils/highlight';
 import { displayPath } from '@/utils/paths';
 import {
   mdiCommentAlertOutline,
@@ -248,18 +249,6 @@ const PARTICIPATION = [
 // The search matches are highlighted in these parts of the threads
 const SEARCHED = '.comment-thread-file, .comment-meta, .comment-body';
 const HIGHLIGHT = 'comments-search';
-
-/** The text node and offset of a position in the joined text of `nodes`. */
-function locate(nodes, offset, isEnd) {
-  let found = nodes[0];
-  for (const entry of nodes) {
-    if (isEnd ? entry.start >= offset : entry.start > offset) {
-      break;
-    }
-    found = entry;
-  }
-  return [found.node, offset - found.start];
-}
 
 export default {
   name: 'CommentsPane',
@@ -464,7 +453,7 @@ export default {
   beforeUnmount() {
     this.observer.disconnect();
     cancelAnimationFrame(this.highlightFrame);
-    globalThis.CSS?.highlights?.delete(HIGHLIGHT);
+    clearHighlight(HIGHLIGHT);
   },
 
   methods: {
@@ -500,42 +489,9 @@ export default {
     },
     scheduleHighlight() {
       cancelAnimationFrame(this.highlightFrame);
-      this.highlightFrame = requestAnimationFrame(() => this.highlight());
-    },
-    // Marks the matches without changing the threads, where the browser supports it
-    highlight() {
-      const highlights = globalThis.CSS?.highlights;
-      if (!highlights) {
-        return;
-      }
-      const query = this.filters.query?.trim().toLowerCase();
-      if (!query) {
-        highlights.delete(HIGHLIGHT);
-        return;
-      }
-      const ranges = [];
-      for (const element of this.$refs.list.querySelectorAll(SEARCHED)) {
-        // Matches can span several text nodes, e.g. the segments of a path or formatted text
-        const nodes = [];
-        let text = '';
-        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          nodes.push({ node, start: text.length });
-          text += node.data;
-        }
-        const lower = text.toLowerCase();
-        // Lower case can change the length of some characters, and then the offsets
-        if (lower.length !== text.length) {
-          continue;
-        }
-        for (let i = lower.indexOf(query); i !== -1; i = lower.indexOf(query, i + query.length)) {
-          const range = new Range();
-          range.setStart(...locate(nodes, i, false));
-          range.setEnd(...locate(nodes, i + query.length, true));
-          ranges.push(range);
-        }
-      }
-      highlights.set(HIGHLIGHT, new Highlight(...ranges));
+      this.highlightFrame = requestAnimationFrame(() =>
+        highlightMatches(HIGHLIGHT, this.$refs.list.querySelectorAll(SEARCHED), this.filters.query),
+      );
     },
   },
 };
@@ -557,12 +513,5 @@ export default {
   min-height: 24px;
   max-width: 100%;
   white-space: normal;
-}
-</style>
-
-<style>
-::highlight(comments-search) {
-  background-color: var(--ceos-highlight);
-  color: inherit;
 }
 </style>

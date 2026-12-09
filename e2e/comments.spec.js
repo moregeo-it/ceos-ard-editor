@@ -630,7 +630,8 @@ test.describe('Comments search and filters', () => {
       .locator('.comments-paths-menu .v-treeview-item')
       .filter({ hasText: text })
       .getByRole('checkbox');
-  const badge = (page) => page.locator('.v-field .v-badge__badge');
+  const badge = (page) =>
+    page.locator('.v-field', { has: search(page) }).locator('.v-badge__badge');
   const highlights = (page) =>
     page.evaluate(() => CSS.highlights.get('comments-search')?.size ?? 0);
 
@@ -788,6 +789,33 @@ test.describe('Comments search and filters', () => {
     await expect(threads(page)).toHaveCount(1);
     await search(page).fill('gone');
     await expect(threads(page)).toHaveCount(0);
+  });
+
+  test('the search looks at the comments as shown', async ({ page, api }) => {
+    api.threads = [
+      thread({ id: 't1', path: FILE, body: 'Cite **ISO** 19157 here' }),
+      thread({ id: 't2', path: '/README.md', body: 'See [the spec](https://example.com/iso)' }),
+    ];
+    await openWorkspace(page);
+    await page.getByRole('tab', { name: /Comments/ }).click();
+
+    // Across the formatting, highlighted as one match
+    await search(page).fill('iso 19157');
+    await expect(threads(page)).toHaveCount(1);
+    await expect(threads(page)).toContainText('Cite ISO 19157 here');
+    await expect.poll(() => highlights(page)).toBe(1);
+
+    // In the hidden URL of a link, which marks the link
+    await search(page).fill('example.com');
+    await expect(threads(page)).toHaveCount(1);
+    await expect
+      .poll(() =>
+        page.evaluate(() => [...CSS.highlights.get('comments-search')].map((r) => r.toString())),
+      )
+      .toEqual(['the spec']);
+    await search(page).fill('the spec');
+    await expect(threads(page)).toHaveCount(1);
+    await expect.poll(() => highlights(page)).toBe(1);
   });
 
   test('the kept search stays highlighted after Propose', async ({ page, api }) => {
