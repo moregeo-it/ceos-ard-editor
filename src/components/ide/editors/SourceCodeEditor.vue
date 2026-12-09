@@ -11,6 +11,7 @@
 <script>
 import BaseEditorMixin from './BaseEditorMixin';
 import CodeMirror from 'vue-codemirror6';
+import { StateEffect } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { defaultKeymap, historyKeymap } from '@codemirror/commands';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
@@ -26,6 +27,8 @@ import { useProblemsStore } from '@/stores/problems';
 import { documentRange, toDiagnostic } from '@/utils/problems';
 
 const MAX_DIAGNOSTICS = 100;
+// forceLinting() does nothing unless a run is pending, e.g. after an edit
+const problemsChanged = StateEffect.define();
 
 export default {
   name: 'SourceCodeEditor',
@@ -77,10 +80,16 @@ export default {
       };
     },
     settings() {
-      const lintExtension = linter((view) => [
-        ...this.parseDiagnostics(this.languageExtension, view),
-        ...this.problems.map((problem) => toDiagnostic(problem, view.state.doc)),
-      ]);
+      const lintExtension = linter(
+        (view) => [
+          ...this.parseDiagnostics(this.languageExtension, view),
+          ...this.problems.map((problem) => toDiagnostic(problem, view.state.doc)),
+        ],
+        {
+          needsRefresh: (update) =>
+            update.transactions.some((tr) => tr.effects.some((e) => e.is(problemsChanged))),
+        },
+      );
 
       const dark = this.$vuetify.theme.name === 'dark';
       const extensions = [
@@ -115,6 +124,7 @@ export default {
   watch: {
     problems() {
       if (this.view) {
+        this.view.dispatch({ effects: problemsChanged.of(null) });
         forceLinting(this.view);
       }
     },

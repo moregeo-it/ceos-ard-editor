@@ -31,31 +31,20 @@
           @update:multiple="setMultiple"
           @update:menu="handleMenuToggle"
         />
-        <v-menu v-if="hasProblems" location="bottom end" max-width="480">
-          <template #activator="{ props }">
-            <v-btn
-              v-bind="props"
-              variant="tonal"
-              :color="problemCounts.errors ? 'error' : 'warning'"
-              min-width="0"
-              class="ml-2 px-2"
-              :title="problemsLabel"
-              :aria-label="problemsLabel"
-            >
-              <template v-if="problemCounts.errors">
-                <v-icon :icon="icons.error" start />{{ problemCounts.errors }}
-              </template>
-              <template v-if="problemCounts.warnings">
-                <v-icon :icon="icons.warning" start :class="{ 'ml-2': problemCounts.errors }" />{{
-                  problemCounts.warnings
-                }}
-              </template>
-            </v-btn>
-          </template>
-          <v-card max-height="60vh" class="overflow-y-auto">
-            <ProblemsList :problems="problemsStore.buildProblems" />
-          </v-card>
-        </v-menu>
+        <v-btn
+          v-if="hasProblems"
+          :variant="showProblems ? 'flat' : 'tonal'"
+          :color="problemCounts.errors ? 'error' : 'warning'"
+          :prepend-icon="problemCounts.errors ? icons.error : icons.warning"
+          class="ml-2"
+          :title="problemsLabel"
+          :aria-label="problemsLabel"
+          :aria-pressed="showProblems"
+          :readonly="!canSwitchProblems"
+          @click="toggleProblems"
+        >
+          {{ problemCounts.errors + problemCounts.warnings }}
+        </v-btn>
         <v-menu v-if="downloads.length > 0" location="bottom end">
           <template #activator="{ props }">
             <v-btn
@@ -110,11 +99,11 @@
         </p>
       </div>
 
-      <div v-else-if="showBuildFailure" class="fill-height overflow-y-auto">
-        <v-alert type="error" variant="tonal" class="ma-4">
+      <div v-else-if="showProblems" class="fill-height overflow-y-auto">
+        <v-alert v-if="buildFailed" type="error" variant="tonal" class="ma-4">
           The preview could not be built because of these problems.
         </v-alert>
-        <ProblemsList :problems="problemsStore.buildProblems" class="mx-4" />
+        <ProblemsList :problems="problemsStore.buildProblems" class="ma-4" />
       </div>
 
       <v-alert v-else-if="!previewHtml" type="info" variant="tonal" class="ma-4">
@@ -130,7 +119,7 @@
       </v-alert>
 
       <!-- Preview Document -->
-      <div v-show="!isGenerating && previewHtml && !showBuildFailure" class="fill-height">
+      <div v-show="!isGenerating && previewHtml && !showProblems" class="fill-height">
         <iframe
           ref="iframe"
           :key="previewGeneration"
@@ -210,6 +199,8 @@ export default {
       multipleOn: false,
       // The item picked last since the menu opened, kept when switching back to one
       lastPicked: null,
+      // The problems instead of the preview, as switched with their button; null until switched
+      problemsOpen: null,
       icons: {
         download: mdiDownload,
         error: mdiAlertCircleOutline,
@@ -250,9 +241,19 @@ export default {
       }
       return `Problems: ${parts.join(', ')}`;
     },
-    // Instead of the preview, also an older one
-    showBuildFailure() {
+    buildFailed() {
       return this.previewStore.mode === 'build' && this.problemsStore.buildFailed;
+    },
+    // Without a preview to switch to, a failed build only has its problems
+    canSwitchProblems() {
+      return !this.buildFailed || !!this.previewHtml;
+    },
+    // A failed build shows its problems until switched to the preview
+    showProblems() {
+      if (!this.hasProblems) {
+        return false;
+      }
+      return !this.canSwitchProblems || (this.problemsOpen ?? this.buildFailed);
     },
     workspaceId() {
       return this.currentWorkspace?.id;
@@ -345,6 +346,10 @@ export default {
     }
   },
   watch: {
+    // A new report shows the problems of a failed build, else the preview
+    'problemsStore.build'() {
+      this.problemsOpen = null;
+    },
     // Before the iframe is hidden and recreated
     isGenerating(generating) {
       if (generating) {
@@ -373,6 +378,9 @@ export default {
     },
     'previewStore.showRequest'(request) {
       if (request) {
+        if (this.canSwitchProblems) {
+          this.problemsOpen = false;
+        }
         this.showFile(request);
       }
     },
@@ -395,6 +403,11 @@ export default {
     },
   },
   methods: {
+    toggleProblems() {
+      if (this.canSwitchProblems) {
+        this.problemsOpen = !this.showProblems;
+      }
+    },
     toggleReadingMode() {
       if (this.readingMode) {
         this.exitReadingMode();

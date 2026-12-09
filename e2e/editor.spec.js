@@ -1021,13 +1021,43 @@ test.describe('Problems', () => {
 
     await expect(page.getByText('The preview could not be built')).toBeVisible();
     await expect(page.locator('.v-snackbar')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Problems: 1 error, 1 warning' })).toBeVisible();
+    // Without a preview, there's nothing to switch to
+    const button = page.getByRole('button', { name: 'Problems: 1 error, 1 warning' });
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await expect(button).toHaveText('2');
     await expect(page.getByText('PFS NRB')).toBeVisible();
 
     await page.getByText("Unknown type 'SAR'").click();
     const editor = page.locator('.v-window-item--active .cm-editor');
     await expect(editor.locator('.cm-activeLine')).toHaveText('type: SAR');
     await expect(editor.locator('.cm-lint-marker-error')).toHaveCount(1);
+  });
+
+  test('the markers go once the problems are fixed', async ({ page, api }) => {
+    let socket;
+    await page.routeWebSocket(WORKSPACE_EVENTS, (ws) => (socket = ws));
+    api.buildErrors = [ERROR];
+    await openWorkspace(page);
+    await page.getByText("Unknown type 'SAR'").click();
+    const editor = page.locator('.v-window-item--active .cm-editor');
+    // Shown once the lint ran, so none is pending any more
+    await expect(editor.locator('.cm-lint-marker-error')).toHaveCount(1);
+
+    api.problems = { build: { ...failedBuild([]).build, status: 'succeeded' } };
+    await expect.poll(() => socket).toBeTruthy();
+    socket.send(
+      JSON.stringify({
+        type: 'problems.updated',
+        ts: new Date().toISOString(),
+        actor_user_id: null,
+        check: 'build',
+        status: 'succeeded',
+        errors: 0,
+        warnings: 0,
+      }),
+    );
+
+    await expect(editor.locator('.cm-lint-marker-error')).toHaveCount(0);
   });
 
   test('others see the failed build instead of a missing preview', async ({ page, api }) => {
@@ -1065,8 +1095,16 @@ test.describe('Problems', () => {
       }),
     );
 
-    await page.getByRole('button', { name: 'Problems: 1 warning' }).click();
-    await expect(page.locator('.v-overlay--active')).toContainText('Deprecated building block');
+    // A successful build keeps the preview; the button switches between it and the problems
+    const button = page.getByRole('button', { name: 'Problems: 1 warning' });
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('.preview-iframe')).toBeVisible();
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByText('Deprecated building block')).toBeVisible();
+    await expect(page.locator('.preview-iframe')).toBeHidden();
+    await expect(page.getByText('The preview could not be built')).toHaveCount(0);
+    await button.click();
     await expect(page.frameLocator('.preview-iframe').locator('h1')).toBeVisible();
   });
 });
