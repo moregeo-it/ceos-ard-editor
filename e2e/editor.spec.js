@@ -1026,8 +1026,9 @@ test.describe('Problems', () => {
     );
     // Without a preview, there's nothing to go back to
     await expect(page.getByRole('button', { name: 'Back to the preview' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /^Problems/ })).not.toHaveAttribute(
+    await expect(page.getByRole('button', { name: /^Problems/ })).toHaveAttribute(
       'aria-pressed',
+      'true',
     );
     await expect(page.getByText('PFS NRB')).toBeVisible();
 

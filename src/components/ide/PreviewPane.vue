@@ -33,13 +33,13 @@
         />
         <v-btn
           v-if="hasProblems"
-          :variant="canSwitchProblems && showProblems ? 'flat' : 'tonal'"
+          :variant="showProblems ? 'flat' : 'tonal'"
           :color="problemCounts.errors ? 'error' : 'warning'"
           :prepend-icon="problemCounts.errors ? icons.error : icons.warning"
           class="ml-2"
           :title="problemsLabel"
           :aria-label="problemsLabel"
-          :aria-pressed="canSwitchProblems ? showProblems : undefined"
+          :aria-pressed="showProblems"
           :readonly="!canSwitchProblems"
           @click="problemsOpen = !showProblems"
         >
@@ -117,7 +117,7 @@
           />
         </div>
         <v-alert v-if="buildFailed" type="error" variant="tonal" class="mx-4 flex-0-0">
-          The preview could not be built because of these problems.
+          The preview could not be built because of the errors below.
         </v-alert>
         <ProblemsList
           :problems="problemsStore.buildProblems"
