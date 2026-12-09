@@ -511,6 +511,14 @@ test.describe('Editor', () => {
     );
     await expect.poll(highlighted).toEqual(['document', 'document']);
 
+    // Kept when coming back from Propose
+    await page.getByRole('button', { name: 'Propose' }).click();
+    await expect(page.locator('.changes-overview')).toBeVisible();
+    await expect.poll(highlighted).toEqual([]);
+    await page.getByRole('button', { name: 'Editor' }).click();
+    await expect(search).toHaveValue('document');
+    await expect.poll(highlighted).toEqual(['document', 'document']);
+
     // Too short to search: nothing highlighted in the tree
     await search.fill('do');
     await expect(row(page, 'pfs')).toBeVisible();

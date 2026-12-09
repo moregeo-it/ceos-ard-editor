@@ -5,6 +5,7 @@ import { useWorkspacesStore } from './workspaces';
 
 import { EVENTS, on, workspaceSession } from '@/services/events';
 import commentService from '@/services/comment.service';
+import { normalizeQuery } from '@/utils/highlight';
 import { markdownText } from '@/utils/markdown';
 
 // The filters of the comments pane, besides `paths`; `null` doesn't filter
@@ -88,7 +89,7 @@ export const useCommentsStore = defineStore('comments', {
   getters: {
     /** The threads that match the search and every filter group except `except`. */
     matching: (state) => (except) => {
-      const query = state.filters.query?.trim().toLowerCase();
+      const query = normalizeQuery(state.filters.query);
       const tests = Object.entries(FILTER_TESTS)
         .filter(([group]) => group !== except)
         .map(([, test]) => test(state))

@@ -448,6 +448,8 @@ export default {
     // Threads also change their content without the pane rendering again, e.g. when edited
     this.observer = new MutationObserver(() => this.scheduleHighlight());
     this.observer.observe(this.$refs.list, { childList: true, subtree: true, characterData: true });
+    // A kept search, e.g. when coming back from Propose
+    this.scheduleHighlight();
   },
 
   beforeUnmount() {

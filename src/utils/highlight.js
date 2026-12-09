@@ -1,13 +1,36 @@
-/** The text node and offset of a position in the joined text of `nodes`. */
-function locate(nodes, offset, isEnd) {
-  let found = nodes[0];
-  for (const entry of nodes) {
-    if (isEnd ? entry.start >= offset : entry.start > offset) {
-      break;
+/** A search text as matched: lower case, with whitespace as single spaces. */
+export const normalizeQuery = (query) => query?.trim().replace(/\s+/g, ' ').toLowerCase() ?? '';
+
+/**
+ * The text of `element` in lower case with whitespace and line breaks as single spaces, as shown,
+ * and for each character the text node and offset it comes from.
+ */
+function shownText(element) {
+  let text = '';
+  const positions = [];
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  const add = (char, node, offset) => {
+    if (/\s/.test(char)) {
+      if (text.endsWith(' ')) {
+        return;
+      }
+      char = ' ';
     }
-    found = entry;
+    // Lower case can turn one character into several, and then the offsets would shift
+    const lower = char.toLowerCase();
+    text += lower.length === 1 ? lower : char;
+    positions.push([node, offset]);
+  };
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      for (let i = 0; i < node.data.length; i++) {
+        add(node.data[i], node, i);
+      }
+    } else if (node.tagName === 'BR') {
+      add(' ', node, 0);
+    }
   }
-  return [found.node, offset - found.start];
+  return { text, positions };
 }
 
 /**
@@ -19,7 +42,7 @@ export function highlightMatches(name, elements, query) {
   if (!highlights) {
     return;
   }
-  query = query?.trim().toLowerCase();
+  query = normalizeQuery(query);
   if (!query) {
     highlights.delete(name);
     return;
@@ -27,22 +50,13 @@ export function highlightMatches(name, elements, query) {
   const ranges = [];
   for (const element of elements) {
     // Matches can span several text nodes, e.g. the segments of a path or formatted text
-    const nodes = [];
-    let text = '';
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      nodes.push({ node, start: text.length });
-      text += node.data;
-    }
-    const lower = text.toLowerCase();
-    // Lower case can change the length of some characters, and then the offsets
-    if (lower.length !== text.length) {
-      continue;
-    }
-    for (let i = lower.indexOf(query); i !== -1; i = lower.indexOf(query, i + query.length)) {
+    const { text, positions } = shownText(element);
+    for (let i = text.indexOf(query); i !== -1; i = text.indexOf(query, i + query.length)) {
+      // A match never starts or ends with a space, so both ends are in text nodes
+      const [endNode, endOffset] = positions[i + query.length - 1];
       const range = new Range();
-      range.setStart(...locate(nodes, i, false));
-      range.setEnd(...locate(nodes, i + query.length, true));
+      range.setStart(...positions[i]);
+      range.setEnd(endNode, endOffset + 1);
       ranges.push(range);
     }
     // A match in a link's hidden URL marks the link

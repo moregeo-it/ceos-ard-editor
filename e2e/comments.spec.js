@@ -818,6 +818,30 @@ test.describe('Comments search and filters', () => {
     await expect.poll(() => highlights(page)).toBe(1);
   });
 
+  test('whitespace and line breaks count as one space, as shown', async ({ page, api }) => {
+    api.threads = [thread({ id: 't1', path: FILE, body: 'Cite ISO   19157\nin the next line' })];
+    const highlighted = () =>
+      page.evaluate(() =>
+        [...(CSS.highlights.get('comments-search') ?? [])].map((range) => range.toString()),
+      );
+    await openWorkspace(page);
+    await page.getByRole('tab', { name: /Comments/ }).click();
+
+    for (const query of ['iso 19157', 'iso  19157']) {
+      await search(page).fill(query);
+      await expect(threads(page)).toHaveCount(1);
+      await expect.poll(highlighted).toEqual(['ISO   19157']);
+    }
+
+    // Across the line break, but not as if it weren't there
+    await search(page).fill('19157 in');
+    await expect(threads(page)).toHaveCount(1);
+    await expect.poll(highlighted).toEqual(['19157in']);
+    await search(page).fill('19157in');
+    await expect(page.getByText('No comments match.')).toBeVisible();
+    await expect.poll(highlighted).toEqual([]);
+  });
+
   test('the kept search stays highlighted after Propose', async ({ page, api }) => {
     api.threads = [thread({ id: 't1', path: '/README.md', body: 'On the readme' })];
     await openWorkspace(page);

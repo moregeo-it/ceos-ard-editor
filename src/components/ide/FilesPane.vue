@@ -179,6 +179,8 @@ export default {
     // Results also change without a new search, e.g. when a file is renamed
     this.observer = new MutationObserver(() => this.scheduleHighlight());
     this.observer.observe(this.$refs.list, { childList: true, subtree: true, characterData: true });
+    // Kept results, e.g. when coming back from Propose
+    this.scheduleHighlight();
   },
 
   beforeUnmount() {
