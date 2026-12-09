@@ -6,46 +6,41 @@
 
   <v-main>
     <v-container>
-      <v-row class="mb-4">
-        <v-col cols="12" md="6">
-          <v-btn color="primary" size="large" :prepend-icon="icons.plus" @click="openCreateDialog">
-            Create Workspace
-          </v-btn>
-        </v-col>
-
-        <v-col cols="12" md="6" class="d-flex justify-end align-center">
-          <v-btn-toggle v-model="filter" variant="outlined" divided mandatory>
-            <v-btn value="all">
-              All
-              <v-chip size="x-small" class="ml-2">
-                {{
-                  workspacesStore.activeWorkspaces.length +
-                  workspacesStore.archivedWorkspaces.length +
-                  workspacesStore.sharedWorkspaces.length
-                }}
-              </v-chip>
-            </v-btn>
-            <v-btn value="active">
-              Active
-              <v-chip size="x-small" class="ml-2" color="success">
-                {{ workspacesStore.activeWorkspaces.length }}
-              </v-chip>
-            </v-btn>
-            <v-btn value="archived">
-              Archived
-              <v-chip size="x-small" class="ml-2" color="grey">
-                {{ workspacesStore.archivedWorkspaces.length }}
-              </v-chip>
-            </v-btn>
-            <v-btn value="shared">
-              Shared
-              <v-chip size="x-small" class="ml-2" color="primary">
-                {{ workspacesStore.sharedWorkspaces.length }}
-              </v-chip>
+      <v-btn
+        color="primary"
+        size="large"
+        :prepend-icon="icons.plus"
+        class="mb-4"
+        @click="openCreateDialog"
+      >
+        Create Workspace
+      </v-btn>
+      <div class="d-flex flex-wrap ga-4 mb-6">
+        <div v-for="group in filterGroups" :key="group.id" class="d-flex flex-column ga-1">
+          <span :id="`filter-${group.id}`" class="text-caption text-medium-emphasis">
+            {{ group.title }}
+          </span>
+          <v-btn-toggle
+            v-model="filters[group.id]"
+            role="group"
+            :aria-labelledby="`filter-${group.id}`"
+            variant="outlined"
+            density="compact"
+            divided
+            mandatory
+          >
+            <v-btn
+              v-for="option in group.options"
+              :key="option.value"
+              :value="option.value"
+              class="text-none"
+            >
+              {{ option.title }}
+              <span class="filter-count ml-2">{{ option.count }}</span>
             </v-btn>
           </v-btn-toggle>
-        </v-col>
-      </v-row>
+        </div>
+      </div>
 
       <v-row v-if="workspacesStore.isLoading">
         <v-col v-for="n in 3" :key="n" cols="12" md="4">
@@ -111,7 +106,7 @@
             <v-icon :icon="icons.folderOff" size="64" class="mb-4"></v-icon>
             <h2 class="text-h6 mb-2">{{ emptyFilterText.title }}</h2>
             <p class="text-body-2 text-medium-emphasis mb-4">{{ emptyFilterText.hint }}</p>
-            <v-btn v-if="filter !== 'all'" variant="outlined" @click="filter = 'all'">
+            <v-btn v-if="isFiltered" variant="outlined" @click="showAll">
               Show all workspaces
             </v-btn>
           </v-card>
@@ -158,21 +153,22 @@ import {
   mdiPlus,
 } from '@mdi/js';
 
-// What an empty filter says, for users who have workspaces under other filters
-const EMPTY_FILTER_TEXTS = {
-  active: {
-    title: 'No active workspaces',
-    hint: 'Your archived workspaces and the ones shared with you are under the other filters.',
-  },
-  archived: {
-    title: 'No archived workspaces',
-    hint: 'Workspaces you archive are kept here, read-only, until you activate them again.',
-  },
-  shared: {
-    title: 'No workspaces shared with you yet',
-    hint: 'Workspaces other people share with you will show up here.',
-  },
+const ALL = { value: 'all', title: 'All' };
+const STATUSES = [
+  ALL,
+  { value: 'active', title: 'Active' },
+  { value: 'archived', title: 'Archived' },
+];
+const OWNERS = [ALL, { value: 'me', title: 'Me' }, { value: 'others', title: 'Others' }];
+
+// Whether a workspace has the value of a filter other than 'all'
+const MATCHES = {
+  type: (workspace, type) => workspace.type === type,
+  status: (workspace, status) => workspace.status === status,
+  owner: (workspace, owner) => (owner === 'me') === (workspace.viewer_role === 'owner'),
 };
+
+const isShared = (workspace) => workspace.viewer_role !== 'owner';
 
 export default {
   name: 'WorkspacesView',
@@ -192,7 +188,7 @@ export default {
         openInNew: mdiOpenInNew,
         plus: mdiPlus,
       },
-      filter: 'active', // 'all', 'active', 'archived', 'shared'
+      filters: { type: 'all', status: 'active', owner: 'all' },
     };
   },
 
@@ -209,26 +205,77 @@ export default {
       return useNotificationsStore();
     },
 
-    emptyFilterText() {
-      return EMPTY_FILTER_TEXTS[this.filter] ?? { title: 'No workspaces found', hint: '' };
+    // The workspaces the user owns or that are shared with them
+    listedWorkspaces() {
+      return this.workspacesStore.workspaces.filter((workspace) => workspace.viewer_role);
+    },
+
+    // The types to filter by: the available ones and those of the listed workspaces
+    typeOptions() {
+      const used = new Set(this.listedWorkspaces.map((workspace) => workspace.type));
+      const types = this.typesStore.types.filter((type) => type.available || used.has(type.id));
+      for (const id of used) {
+        if (!types.some((type) => type.id === id)) {
+          types.push({ id, title: id });
+        }
+      }
+      return types.map((type) => ({ value: type.id, title: type.title }));
+    },
+
+    filterGroups() {
+      const groups = [
+        { id: 'type', title: 'Type', options: [ALL, ...this.typeOptions] },
+        { id: 'status', title: 'Status', options: STATUSES },
+        { id: 'owner', title: 'Owner', options: OWNERS },
+      ].filter((group) => group.id !== 'type' || this.typeOptions.length > 1);
+      // Each count follows the other filters
+      return groups.map((group) => ({
+        ...group,
+        options: group.options.map((option) => ({
+          ...option,
+          count: this.matching({ ...this.filters, [group.id]: option.value }).length,
+        })),
+      }));
     },
 
     filteredWorkspaces() {
-      const store = this.workspacesStore;
+      return this.matching(this.filters);
+    },
 
-      switch (this.filter) {
-        case 'active':
-          return store.activeWorkspaces;
-        case 'archived':
-          return store.archivedWorkspaces;
-        case 'shared':
-          return store.sharedWorkspaces;
-        default:
-          return [
-            ...store.activeWorkspaces,
-            ...store.archivedWorkspaces,
-            ...store.sharedWorkspaces,
-          ];
+    isFiltered() {
+      return Object.values(this.filters).some((value) => value !== 'all');
+    },
+
+    // What an empty list says, for users who have workspaces under other filters
+    emptyFilterText() {
+      const { status, owner } = this.filters;
+      if (owner === 'others' && !this.listedWorkspaces.some(isShared)) {
+        return {
+          title: 'No workspaces shared with you yet',
+          hint: 'Workspaces other people share with you will show up here.',
+        };
+      }
+      if (status === 'archived' && !this.listedWorkspaces.some((w) => w.status === 'archived')) {
+        return {
+          title: 'No archived workspaces',
+          hint: 'Workspaces you archive are kept here, read-only, until you activate them again.',
+        };
+      }
+      return {
+        title: this.isFiltered ? 'No workspaces matching the selected criteria' : 'No workspaces',
+        hint:
+          this.listedWorkspaces.length > 0
+            ? 'Your other workspaces are hidden by the filters.'
+            : '',
+      };
+    },
+  },
+
+  watch: {
+    typeOptions(options) {
+      const { type } = this.filters;
+      if (type !== 'all' && !options.some((option) => option.value === type)) {
+        this.filters.type = 'all';
       }
     },
   },
@@ -238,6 +285,18 @@ export default {
   },
 
   methods: {
+    matching(filters) {
+      return this.listedWorkspaces.filter((workspace) =>
+        Object.entries(filters).every(
+          ([id, value]) => value === 'all' || MATCHES[id](workspace, value),
+        ),
+      );
+    },
+
+    showAll() {
+      this.filters = { type: 'all', status: 'all', owner: 'all' };
+    },
+
     async loadData() {
       try {
         await Promise.all([this.typesStore.fetchTypes(), this.workspacesStore.fetchWorkspaces()]);
@@ -398,5 +457,9 @@ export default {
 .type-text {
   flex: 1 1 160px;
   min-width: 0;
+}
+
+.filter-count {
+  opacity: var(--v-medium-emphasis-opacity);
 }
 </style>

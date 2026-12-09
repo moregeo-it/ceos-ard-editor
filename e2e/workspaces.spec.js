@@ -153,7 +153,7 @@ test.describe('Workspaces', () => {
     await page.route('http://localhost:8099/workspaces', failing);
     await openWorkspaces(page);
 
-    await expect(page.getByText('No active workspaces')).toBeVisible();
+    await expect(page.getByText('No workspaces matching the selected criteria')).toBeVisible();
     await expect(page.getByText('Create your first workspace')).toHaveCount(0);
   });
 });
@@ -205,6 +205,7 @@ test.describe('Workspace types', () => {
     const dialog = await openCreateDialog(page);
 
     await expect(dialog.getByLabel('What do you want to edit?')).toHaveCount(0);
+    await expect(page.getByRole('group', { name: 'Type' })).toHaveCount(0);
     await expect(page.locator('.v-card').filter({ hasText: 'NRB review' })).not.toContainText(
       'CEOS-ARD',
     );
@@ -260,6 +261,43 @@ test.describe('Workspace types', () => {
       title: 'Other review',
       description: null,
     });
+  });
+
+  test('filters the workspaces by type, status and owner', async ({ page, api }) => {
+    api.types.push(OTHER_TYPE);
+    const [nrb] = api.workspaces;
+    api.workspaces.push(
+      { ...nrb, id: 'ws-2', title: 'SR review', status: 'archived' },
+      { ...nrb, id: 'ws-3', title: 'Other draft', type: 'other' },
+      { ...nrb, id: 'ws-4', title: 'Shared review', viewer_role: 'readonly', owner_username: 'mm' },
+    );
+    await openWorkspaces(page);
+    const cards = page.locator('.workspace-card');
+    const option = (group, name) =>
+      page.getByRole('group', { name: group }).getByRole('button', { name });
+
+    // Active ones of everybody, and each count follows the other filters
+    await expect(cards).toHaveCount(3);
+    await expect(option('Type', 'CEOS-ARD 2')).toBeVisible();
+    await expect(option('Type', 'Other Specification 1')).toBeVisible();
+    await expect(option('Status', 'Archived 1')).toBeVisible();
+    await expect(option('Owner', 'Others 1')).toBeVisible();
+
+    await option('Type', 'Other Specification 1').click();
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toContainText('Other draft');
+    await expect(option('Status', 'Archived 0')).toBeVisible();
+
+    await option('Type', 'All 3').click();
+    await option('Owner', 'Others 1').click();
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toContainText('Shared review');
+
+    await option('Status', 'Archived 0').click();
+    await expect(page.getByText('No workspaces matching the selected criteria')).toBeVisible();
+    await expect(page.getByText('Your other workspaces are hidden by the filters.')).toBeVisible();
+    await page.getByRole('button', { name: 'Show all workspaces' }).click();
+    await expect(cards).toHaveCount(4);
   });
 
   test('switching the type clears the selection of the previous type', async ({ page, api }) => {
@@ -350,7 +388,10 @@ test.describe('Live updates', () => {
   test('a workspace shared with the user appears and goes again', async ({ page, api }) => {
     const stream = await userStream(page);
     await openList(page, stream);
-    await page.getByRole('button', { name: /^Shared/ }).click();
+    await page
+      .getByRole('group', { name: 'Owner' })
+      .getByRole('button', { name: /^Others/ })
+      .click();
 
     share(api);
     stream.send({
@@ -365,6 +406,23 @@ test.describe('Live updates', () => {
 
     stream.send({ type: 'collaborator.revoked', workspace_id: 'ws-2', target_user_id: 'user-1' });
     await expect(card).toHaveCount(0);
+  });
+
+  test('the type filter resets when its last workspace goes', async ({ page, api }) => {
+    // A type that can't be chosen for new workspaces, only shown while a workspace has it
+    api.types.push({ ...api.types[0], id: 'old', title: 'Old Specification', available: false });
+    share(api);
+    api.workspaces[1].type = 'old';
+    const stream = await userStream(page);
+    await openList(page, stream);
+    const type = page.getByRole('group', { name: 'Type' });
+    await type.getByRole('button', { name: /^Old Specification/ }).click();
+    await expect(page.locator('.workspace-card')).toHaveCount(1);
+
+    stream.send({ type: 'collaborator.revoked', workspace_id: 'ws-2', target_user_id: 'user-1' });
+    await expect(type).toHaveCount(0);
+    await expect(page.locator('.workspace-card')).toHaveCount(1);
+    await expect(page.locator('.workspace-card')).toContainText('NRB review');
   });
 
   test('a workspace renamed in another tab is updated', async ({ page, api }) => {

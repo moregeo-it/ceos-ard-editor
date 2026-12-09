@@ -92,18 +92,6 @@ export const useWorkspacesStore = defineStore('workspaces', {
       if (!this.viewerRole) return true;
       return this.viewerRole !== 'owner' || this.isArchived;
     },
-
-    activeWorkspaces: (state) => {
-      return state.workspaces.filter((w) => w.status === 'active' && w.viewer_role === 'owner');
-    },
-
-    archivedWorkspaces: (state) => {
-      return state.workspaces.filter((w) => w.status === 'archived' && w.viewer_role === 'owner');
-    },
-
-    sharedWorkspaces: (state) => {
-      return state.workspaces.filter((w) => w.viewer_role && w.viewer_role !== 'owner');
-    },
   },
 
   actions: {
