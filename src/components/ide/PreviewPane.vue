@@ -99,8 +99,11 @@
         </p>
       </div>
 
-      <div v-else-if="showProblems" class="fill-height overflow-y-auto">
-        <div class="d-flex align-center pl-4 pr-2 pt-2">
+      <div
+        v-else-if="showProblems"
+        class="fill-height overflow-y-auto d-flex flex-column ga-2 py-2"
+      >
+        <div class="d-flex align-center flex-0-0 pl-4 pr-2 problems-header">
           <h2 class="text-subtitle-1">Problems</h2>
           <v-spacer />
           <v-btn
@@ -113,12 +116,12 @@
             @click="problemsOpen = false"
           />
         </div>
-        <v-alert v-if="buildFailed" type="error" variant="tonal" class="ma-4">
+        <v-alert v-if="buildFailed" type="error" variant="tonal" class="mx-4 flex-0-0">
           The preview could not be built because of these problems.
         </v-alert>
         <ProblemsList
           :problems="problemsStore.buildProblems"
-          class="ma-4"
+          class="flex-0-0 py-0"
           @open="exitReadingMode"
         />
       </div>
@@ -624,6 +627,11 @@ export default {
 </script>
 
 <style scoped>
+/* The same height with and without its close button */
+.problems-header {
+  min-height: 40px;
+}
+
 /* Above the app bar and drawers, below menus and dialogs */
 .reading-mode {
   position: fixed;
