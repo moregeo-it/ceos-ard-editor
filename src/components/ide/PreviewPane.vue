@@ -376,7 +376,8 @@ export default {
     async showProblems(shown) {
       const win = this.$refs.iframe?.contentWindow;
       if (shown) {
-        if (win && this.previewHtml && !this.restoringScroll) {
+        // While generating, the iframe is already hidden
+        if (win && this.previewHtml && !this.restoringScroll && !this.isGenerating) {
           this.previewStore.setScrollPosition(win.scrollX, win.scrollY);
         }
         return;

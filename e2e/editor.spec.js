@@ -1153,6 +1153,49 @@ test.describe('Problems', () => {
     await expect.poll(() => iframe.evaluate((element) => element.contentWindow.scrollY)).toBe(1200);
   });
 
+  test('keeps the scroll position when the problems open while the preview loads', async ({
+    page,
+    api,
+  }) => {
+    let socket;
+    await page.routeWebSocket(WORKSPACE_EVENTS, (ws) => (socket = ws));
+    const tallPreview = (title) =>
+      `<!doctype html><html><head></head><body><h1 style="height: 5000px">${title}</h1></body></html>`;
+    api.previewHtml = tallPreview('First build');
+    api.problems = { build: { ...failedBuild([WARNING]).build, status: 'succeeded' } };
+    await openWorkspace(page);
+    const frame = page.frameLocator('.preview-iframe');
+    await expect(frame.locator('h1')).toHaveText('First build');
+    const iframe = page.locator('.preview-iframe');
+    await iframe.evaluate((element) => element.contentWindow.scrollTo(0, 1200));
+
+    let release;
+    const loaded = new Promise((resolve) => (release = resolve));
+    await page.route(`${API}/workspaces/ws-1/previews/current`, async (route) => {
+      await loaded;
+      await route.fallback();
+    });
+    api.previewHtml = tallPreview('Second build');
+    await expect.poll(() => socket).toBeTruthy();
+    socket.send(
+      JSON.stringify({
+        type: 'preview.generated',
+        ts: new Date().toISOString(),
+        actor_user_id: 'user-1',
+        selection: ['NRB'],
+      }),
+    );
+    await expect(iframe).toBeHidden();
+    const button = page.getByRole('button', { name: 'Problems: 1 warning' });
+    await button.click();
+    release();
+    await expect(frame.locator('h1')).toHaveText('Second build');
+
+    await button.click();
+    await expect(iframe).toBeVisible();
+    await expect.poll(() => iframe.evaluate((element) => element.contentWindow.scrollY)).toBe(1200);
+  });
+
   test('opening a problem leaves the reading mode', async ({ page, api }) => {
     // A successful build, as reading mode needs a preview
     api.problems = {
