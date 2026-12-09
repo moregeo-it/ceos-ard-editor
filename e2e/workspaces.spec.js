@@ -73,6 +73,22 @@ test.describe('Workspaces', () => {
     );
   });
 
+  test('cards count the unread comment threads', async ({ page, api }) => {
+    api.unread = [{ workspace_id: 'ws-1', unread_threads: 2 }];
+    await openWorkspaces(page);
+    const card = page.locator('.workspace-card').filter({ hasText: 'NRB review' });
+    await expect(card.locator('.v-chip').filter({ hasText: '2 unread' })).toBeVisible();
+
+    // Only a hint: the list shows without it
+    api.unread = null;
+    await page.route('http://localhost:8099/threads/unread', (route) =>
+      route.fulfill({ status: 500, headers: { 'Access-Control-Allow-Origin': '*' }, body: '{}' }),
+    );
+    await page.reload();
+    await expect(card).toBeVisible();
+    await expect(card).not.toContainText('unread');
+  });
+
   test('a workspace opens from the keyboard and by clicking its card', async ({ page, api }) => {
     await openWorkspaces(page);
     const id = api.workspaces[0].id;

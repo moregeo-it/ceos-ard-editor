@@ -13,6 +13,7 @@ import { useShareStore } from './share';
 import { useTypesStore } from './types';
 
 import { EVENTS, on, startWorkspaceSession, workspaceSession } from '@/services/events';
+import commentService from '@/services/comment.service';
 import workspaceService from '@/services/workspace.service';
 
 // What the user's stream tells the list; other events on it, e.g. future notifications, aren't for the list
@@ -46,6 +47,24 @@ const listQueue = createQueue();
 const selectionQueue = createQueue();
 let queueGeneration = 0;
 
+/** The user's workspaces, and the number of unread comment threads by workspace id. */
+async function fetchList() {
+  const [workspaces, unread] = await Promise.all([
+    workspaceService.fetchWorkspaces(),
+    // Only a hint on the cards, so the list shows without it
+    commentService.unreadCounts().catch((error) => {
+      console.error('Failed to load the unread comment threads:', error);
+      return [];
+    }),
+  ]);
+  return {
+    workspaces,
+    unreadThreads: Object.fromEntries(
+      unread.map((entry) => [entry.workspace_id, entry.unread_threads]),
+    ),
+  };
+}
+
 function sameList(a, b) {
   return a.length === b.length && a.every((item, i) => item === b[i]);
 }
@@ -59,6 +78,8 @@ export const useWorkspacesStore = defineStore('workspaces', {
     isLoading: false,
     // The last load of the list failed, so an empty list doesn't mean the user has no workspaces
     loadFailed: false,
+    // The number of unread comment threads by workspace id, for those with any
+    unreadThreads: {},
     // A single workspace being viewed/edited
     currentWorkspace: null,
     // How its branch compares with ceos-org/ceos-ard, from the owner's last sync
@@ -101,7 +122,9 @@ export const useWorkspacesStore = defineStore('workspaces', {
 
       try {
         await listQueue.add(async () => {
-          this.workspaces = await workspaceService.fetchWorkspaces();
+          const list = await fetchList();
+          this.workspaces = list.workspaces;
+          this.unreadThreads = list.unreadThreads;
         });
         this.loadFailed = false;
       } catch (error) {
@@ -181,7 +204,9 @@ export const useWorkspacesStore = defineStore('workspaces', {
       }
       try {
         await listQueue.add(async () => {
-          this.workspaces = await workspaceService.fetchWorkspaces();
+          const list = await fetchList();
+          this.workspaces = list.workspaces;
+          this.unreadThreads = list.unreadThreads;
         });
         // A failed refresh keeps the last list, so only a successful one changes the flag
         this.loadFailed = false;

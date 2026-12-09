@@ -36,4 +36,19 @@ export default {
   async deleteComment(workspaceId, threadId, commentId) {
     return api.delete(commentUrl(workspaceId, threadId, commentId));
   },
+
+  /** When the user last read the threads of the workspace: `[{ thread_id, read_at }]`. */
+  async listReads(workspaceId) {
+    return api.get(`/workspaces/${workspaceId}/thread-reads`);
+  },
+
+  /** Mark a thread as read by the user. Everyone with access. */
+  async markRead(workspaceId, threadId) {
+    return api.put(`${threadUrl(workspaceId, threadId)}/read`);
+  },
+
+  /** The number of unread threads per workspace, for those with any: `[{ workspace_id, unread_threads }]`. */
+  async unreadCounts() {
+    return api.get('/threads/unread');
+  },
 };

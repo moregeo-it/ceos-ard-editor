@@ -10,6 +10,17 @@
         {{ workspace.title }}
       </router-link>
       <v-spacer></v-spacer>
+      <v-chip
+        v-if="unreadThreads"
+        :prepend-icon="icons.comments"
+        color="info"
+        size="small"
+        variant="tonal"
+        class="mr-2"
+      >
+        {{ unreadThreads }} unread
+        <v-tooltip activator="parent" location="top">{{ unreadLabel }}</v-tooltip>
+      </v-chip>
       <ShareModeChip v-if="!isOwner" :mode="workspace.viewer_role" class="mr-2" />
       <v-chip :color="statusColor" size="small" variant="flat">
         {{ workspace.status }}
@@ -87,6 +98,7 @@
 
 <script>
 import { useTypesStore } from '@/stores/types';
+import { useWorkspacesStore } from '@/stores/workspaces';
 import SelectionBadges from './SelectionBadges.vue';
 import ShareModeChip from './ShareModeChip.vue';
 import {
@@ -98,6 +110,7 @@ import {
   mdiDelete,
   mdiPackageUp,
   mdiShareVariant,
+  mdiCommentTextMultipleOutline,
 } from '@mdi/js';
 
 export default {
@@ -128,11 +141,20 @@ export default {
         delete: mdiDelete,
         activate: mdiPackageUp,
         share: mdiShareVariant,
+        comments: mdiCommentTextMultipleOutline,
       },
     };
   },
 
   computed: {
+    unreadThreads() {
+      return useWorkspacesStore().unreadThreads[this.workspace.id] ?? 0;
+    },
+    unreadLabel() {
+      return this.unreadThreads === 1
+        ? '1 comment thread with comments you haven’t read'
+        : `${this.unreadThreads} comment threads with comments you haven’t read`;
+    },
     typesStore() {
       return useTypesStore();
     },

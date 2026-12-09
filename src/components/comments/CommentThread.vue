@@ -2,9 +2,17 @@
   <v-card
     variant="outlined"
     class="comment-thread mb-2"
-    :class="{ 'comment-thread--resolved': resolved }"
+    :class="{ 'comment-thread--resolved': resolved, 'comment-thread--unread': unread }"
   >
     <div class="d-flex align-center ga-1 pl-3 pr-1 pt-1">
+      <span
+        v-if="unread"
+        class="comment-thread-unread flex-shrink-0"
+        role="img"
+        aria-label="Unread"
+      >
+        <v-tooltip activator="parent" location="top">New comments since you last read it</v-tooltip>
+      </span>
       <v-icon :icon="icons.file" size="x-small" class="text-subtle flex-shrink-0" />
       <a
         v-if="!thread.outdated"
@@ -160,6 +168,7 @@ import { useNotificationsStore } from '@/stores/notifications';
 import { useWorkspacesStore } from '@/stores/workspaces';
 import { githubAvatarUrl } from '@/utils/avatars';
 import { renderMarkdown } from '@/utils/markdown';
+import { trackReading } from '@/utils/read-tracker';
 import FilePath from '@/components/FilePath.vue';
 import {
   mdiCheck,
@@ -223,6 +232,26 @@ export default {
     resolved() {
       return this.thread.status === 'resolved';
     },
+    unread() {
+      return this.commentsStore.isUnread(this.thread);
+    },
+  },
+
+  watch: {
+    // E.g. a new reply while the thread is in view
+    unread(unread) {
+      if (unread) {
+        this.reading.restart();
+      }
+    },
+  },
+
+  mounted() {
+    this.reading = trackReading(this.$el, () => this.commentsStore.markRead(this.thread));
+  },
+
+  beforeUnmount() {
+    this.reading.stop();
   },
 
   methods: {
@@ -343,6 +372,16 @@ export default {
 <style scoped>
 .comment-thread--resolved {
   opacity: 0.75;
+}
+/* Blue, the usual colour of unread */
+.comment-thread--unread {
+  background: rgba(var(--v-theme-info), 0.08);
+}
+.comment-thread-unread {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgb(var(--v-theme-info));
 }
 .comment + .comment {
   border-top: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
