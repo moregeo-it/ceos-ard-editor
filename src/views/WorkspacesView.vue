@@ -15,7 +15,7 @@
       >
         Create Workspace
       </v-btn>
-      <div class="d-flex flex-wrap ga-4 mb-6">
+      <div v-if="workspacesStore.workspaces.length > 0" class="d-flex flex-wrap ga-4 mb-6">
         <div v-for="group in filterGroups" :key="group.id" class="d-flex flex-column ga-1">
           <span :id="`filter-${group.id}`" class="text-caption text-medium-emphasis">
             {{ group.title }}
