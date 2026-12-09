@@ -22,6 +22,13 @@ export default {
     return api.getText(`/workspaces/${workspaceId}/render/${encodeURIComponent(path)}`);
   },
 
+  /**
+   * The last report of each check, e.g. `build`, by check
+   */
+  async fetchProblems(workspaceId) {
+    return api.get(`/workspaces/${workspaceId}/problems`);
+  },
+
   async downloadPreviewFile(workspaceId, selection, documentType) {
     const query = new URLSearchParams();
     query.append('format', documentType);

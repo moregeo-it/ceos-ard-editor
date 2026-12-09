@@ -138,6 +138,9 @@ export class MockApi {
     this.workspaces = [workspace()];
     this.upstream = null;
     this.previewHtml = PREVIEW_HTML;
+    // The problems a build fails with, answered with 422 and kept as the `build` report
+    this.buildErrors = null;
+    this.problems = {};
     this.diffs = [];
     // Unified diffs by path
     this.fileDiffs = new Map();
@@ -416,8 +419,24 @@ export class MockApi {
     if (sub === '/selection-options') {
       return json(route, this.selectionOptions());
     }
+    if (sub === '/previews' && method === 'POST' && this.buildErrors) {
+      const problems = this.buildErrors;
+      this.problems = {
+        build: {
+          status: 'failed',
+          finished: new Date().toISOString(),
+          selection: this.workspaces[0].selection,
+          problems,
+        },
+      };
+      const message = `Generating the document failed with ${problems.length} errors`;
+      return json(route, { detail: { message, problems } }, 422);
+    }
     if (sub === '/previews' || sub === '/previews/current') {
       return fulfill(route, { status: 200, contentType: 'text/html', body: this.previewHtml });
+    }
+    if (sub === '/problems') {
+      return json(route, this.problems);
     }
     if (sub === '/download') {
       return fulfill(route, { status: 200, contentType: 'application/pdf', body: '%PDF-1.4' });

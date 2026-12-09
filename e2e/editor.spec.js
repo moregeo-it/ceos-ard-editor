@@ -1001,6 +1001,76 @@ test.describe('Preview', () => {
   });
 });
 
+test.describe('Problems', () => {
+  const ERROR = {
+    file: 'pfs/NRB/document.yaml',
+    line: 2,
+    column: 7,
+    severity: 'error',
+    message: "Unknown type 'SAR'",
+  };
+  const WARNING = { pfs: 'NRB', severity: 'warning', message: 'Deprecated building block' };
+
+  const failedBuild = (problems) => ({
+    build: { status: 'failed', finished: '2026-12-09T10:00:00Z', selection: ['NRB'], problems },
+  });
+
+  test('a failed build lists its problems instead of the preview', async ({ page, api }) => {
+    api.buildErrors = [ERROR, WARNING];
+    await openWorkspace(page);
+
+    await expect(page.getByText('The preview could not be built')).toBeVisible();
+    await expect(page.locator('.v-snackbar')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Problems: 1 error, 1 warning' })).toBeVisible();
+    await expect(page.getByText('PFS NRB')).toBeVisible();
+
+    await page.getByText("Unknown type 'SAR'").click();
+    const editor = page.locator('.v-window-item--active .cm-editor');
+    await expect(editor.locator('.cm-activeLine')).toHaveText('type: SAR');
+    await expect(editor.locator('.cm-lint-marker-error')).toHaveCount(1);
+  });
+
+  test('others see the failed build instead of a missing preview', async ({ page, api }) => {
+    api.workspaces[0].viewer_role = 'readonly';
+    api.problems = failedBuild([ERROR]);
+    await page.route(`${API}/workspaces/ws-1/previews/current`, (route) =>
+      route.fulfill({ status: 404, json: { detail: 'No preview' } }),
+    );
+    await openWorkspace(page);
+
+    await expect(page.getByText('The preview could not be built')).toBeVisible();
+    await expect(page.getByText('The owner has not generated a preview yet')).toHaveCount(0);
+  });
+
+  test('the problems follow problems.updated', async ({ page, api }) => {
+    let socket;
+    await page.routeWebSocket(WORKSPACE_EVENTS, (ws) => (socket = ws));
+    await openWorkspace(page);
+    await expect(page.frameLocator('.preview-iframe').locator('h1')).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Problems/ })).toHaveCount(0);
+
+    api.problems = {
+      build: { ...failedBuild([WARNING]).build, status: 'succeeded' },
+    };
+    await expect.poll(() => socket).toBeTruthy();
+    socket.send(
+      JSON.stringify({
+        type: 'problems.updated',
+        ts: new Date().toISOString(),
+        actor_user_id: null,
+        check: 'build',
+        status: 'succeeded',
+        errors: 0,
+        warnings: 1,
+      }),
+    );
+
+    await page.getByRole('button', { name: 'Problems: 1 warning' }).click();
+    await expect(page.locator('.v-overlay--active')).toContainText('Deprecated building block');
+    await expect(page.frameLocator('.preview-iframe').locator('h1')).toBeVisible();
+  });
+});
+
 test.describe('Upstream', () => {
   test('shows when the workspace is behind CEOS-ARD', async ({ page, api }) => {
     api.upstream = { behind_commits: 3, conflicting_files: [] };

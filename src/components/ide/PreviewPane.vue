@@ -31,6 +31,31 @@
           @update:multiple="setMultiple"
           @update:menu="handleMenuToggle"
         />
+        <v-menu v-if="hasProblems" location="bottom end" max-width="480">
+          <template #activator="{ props }">
+            <v-btn
+              v-bind="props"
+              variant="tonal"
+              :color="problemCounts.errors ? 'error' : 'warning'"
+              min-width="0"
+              class="ml-2 px-2"
+              :title="problemsLabel"
+              :aria-label="problemsLabel"
+            >
+              <template v-if="problemCounts.errors">
+                <v-icon :icon="icons.error" start />{{ problemCounts.errors }}
+              </template>
+              <template v-if="problemCounts.warnings">
+                <v-icon :icon="icons.warning" start :class="{ 'ml-2': problemCounts.errors }" />{{
+                  problemCounts.warnings
+                }}
+              </template>
+            </v-btn>
+          </template>
+          <v-card max-height="60vh" class="overflow-y-auto">
+            <ProblemsList :problems="problemsStore.buildProblems" />
+          </v-card>
+        </v-menu>
         <v-menu v-if="downloads.length > 0" location="bottom end">
           <template #activator="{ props }">
             <v-btn
@@ -85,6 +110,13 @@
         </p>
       </div>
 
+      <div v-else-if="showBuildFailure" class="fill-height overflow-y-auto">
+        <v-alert type="error" variant="tonal" class="ma-4">
+          The preview could not be built because of these problems.
+        </v-alert>
+        <ProblemsList :problems="problemsStore.buildProblems" class="mx-4" />
+      </div>
+
       <v-alert v-else-if="!previewHtml" type="info" variant="tonal" class="ma-4">
         <template v-if="previewStore.mode === 'file'">{{ previewStore.message }}</template>
         <template v-else-if="!workspacesStore.isOwner"
@@ -98,7 +130,7 @@
       </v-alert>
 
       <!-- Preview Document -->
-      <div v-show="!isGenerating && previewHtml" class="fill-height">
+      <div v-show="!isGenerating && previewHtml && !showBuildFailure" class="fill-height">
         <iframe
           ref="iframe"
           :key="previewGeneration"
@@ -117,9 +149,17 @@
 <script>
 import { useEditorStore } from '@/stores/editor';
 import { usePreviewStore } from '@/stores/preview';
+import { useProblemsStore } from '@/stores/problems';
 import previewService from '@/services/preview.service';
 import { useWorkspacesStore } from '@/stores/workspaces';
-import { mdiDownload, mdiFullscreen, mdiFullscreenExit, mdiInformationOutline } from '@mdi/js';
+import {
+  mdiAlertCircleOutline,
+  mdiAlertOutline,
+  mdiDownload,
+  mdiFullscreen,
+  mdiFullscreenExit,
+  mdiInformationOutline,
+} from '@mdi/js';
 import { useCommentsStore } from '@/stores/comments';
 import { useFilesStore } from '@/stores/files';
 import { useNotificationsStore } from '@/stores/notifications';
@@ -137,6 +177,7 @@ import {
   showFile,
   syncCommentMarks,
 } from '@/utils/preview-html';
+import ProblemsList from './ProblemsList.vue';
 import SelectionSelect from '@/components/SelectionSelect.vue';
 import { useTypesStore } from '@/stores/types';
 import { workspaceSession } from '@/services/events';
@@ -151,6 +192,7 @@ const DOWNLOADS = Object.freeze({
 export default {
   name: 'PreviewPane',
   components: {
+    ProblemsList,
     SelectionSelect,
   },
   data() {
@@ -170,7 +212,9 @@ export default {
       lastPicked: null,
       icons: {
         download: mdiDownload,
+        error: mdiAlertCircleOutline,
         info: mdiInformationOutline,
+        warning: mdiAlertOutline,
         readingMode: mdiFullscreen,
         exitReadingMode: mdiFullscreenExit,
       },
@@ -185,6 +229,30 @@ export default {
     },
     workspacesStore() {
       return useWorkspacesStore();
+    },
+    problemsStore() {
+      return useProblemsStore();
+    },
+    problemCounts() {
+      return this.problemsStore.buildCounts;
+    },
+    hasProblems() {
+      return this.problemsStore.buildProblems.length > 0;
+    },
+    problemsLabel() {
+      const { errors, warnings } = this.problemCounts;
+      const parts = [];
+      if (errors) {
+        parts.push(`${errors} ${errors === 1 ? 'error' : 'errors'}`);
+      }
+      if (warnings) {
+        parts.push(`${warnings} ${warnings === 1 ? 'warning' : 'warnings'}`);
+      }
+      return `Problems: ${parts.join(', ')}`;
+    },
+    // Instead of the preview, also an older one
+    showBuildFailure() {
+      return this.previewStore.mode === 'build' && this.problemsStore.buildFailed;
     },
     workspaceId() {
       return this.currentWorkspace?.id;
