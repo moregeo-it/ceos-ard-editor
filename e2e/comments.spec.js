@@ -816,10 +816,17 @@ test.describe('Comments search and filters', () => {
     await search(page).fill('the spec');
     await expect(threads(page)).toHaveCount(1);
     await expect.poll(() => highlights(page)).toBe(1);
+
+    // Not across the shown text and the URL
+    await search(page).fill('spec https');
+    await expect(page.getByText('No comments match.')).toBeVisible();
   });
 
   test('whitespace and line breaks count as one space, as shown', async ({ page, api }) => {
-    api.threads = [thread({ id: 't1', path: FILE, body: 'Cite ISO   19157\nin the next line' })];
+    api.threads = [
+      thread({ id: 't1', path: FILE, body: 'Cite ISO   19157\nin the next line' }),
+      thread({ id: 't2', path: '/my  folder/notes.yaml', body: 'On the notes' }),
+    ];
     const highlighted = () =>
       page.evaluate(() =>
         [...(CSS.highlights.get('comments-search') ?? [])].map((range) => range.toString()),
@@ -840,6 +847,14 @@ test.describe('Comments search and filters', () => {
     await search(page).fill('19157in');
     await expect(page.getByText('No comments match.')).toBeVisible();
     await expect.poll(highlighted).toEqual([]);
+
+    // Also in paths, e.g. when pasting one
+    for (const query of ['my  folder/notes', 'my folder/notes']) {
+      await search(page).fill(query);
+      await expect(threads(page)).toHaveCount(1);
+      await expect(threads(page)).toContainText('On the notes');
+      await expect.poll(highlighted).toHaveLength(1);
+    }
   });
 
   test('the kept search stays highlighted after Propose', async ({ page, api }) => {

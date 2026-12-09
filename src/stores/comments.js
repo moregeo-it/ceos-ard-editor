@@ -5,8 +5,8 @@ import { useWorkspacesStore } from './workspaces';
 
 import { EVENTS, on, workspaceSession } from '@/services/events';
 import commentService from '@/services/comment.service';
-import { normalizeQuery } from '@/utils/highlight';
-import { markdownText } from '@/utils/markdown';
+import { normalizeText } from '@/utils/highlight';
+import { markdownTexts } from '@/utils/markdown';
 
 // The filters of the comments pane, besides `paths`; `null` doesn't filter
 const getDefaultFilters = () => ({
@@ -58,16 +58,16 @@ export function isOwnAuthor(author) {
 export const isMine = (thread) =>
   isOwnAuthor(thread.created_by) || thread.comments.some((comment) => isOwnAuthor(comment.author));
 
-/** Whether the path, an author, a comment as shown or a link URL contains `query` (lower case). */
+/** Whether the path, an author, a comment as shown or a link URL contains `query` (normalized). */
 const matchesQuery = (thread, query) =>
   [
     thread.path,
     // Deleted comments still show their author
     ...thread.comments.flatMap((comment) => [
       comment.author.username,
-      comment.deleted ? null : markdownText(comment.body),
+      ...(comment.deleted ? [] : markdownTexts(comment.body)),
     ]),
-  ].some((text) => text?.toLowerCase().includes(query));
+  ].some((text) => normalizeText(text).includes(query));
 
 /** Whether `path` is `base` itself or lies in the folder `base`. */
 export const isWithin = (path, base) => path === base || path.startsWith(`${base}/`);
@@ -89,7 +89,7 @@ export const useCommentsStore = defineStore('comments', {
   getters: {
     /** The threads that match the search and every filter group except `except`. */
     matching: (state) => (except) => {
-      const query = normalizeQuery(state.filters.query);
+      const query = normalizeText(state.filters.query);
       const tests = Object.entries(FILTER_TESTS)
         .filter(([group]) => group !== except)
         .map(([, test]) => test(state))

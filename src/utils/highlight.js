@@ -1,5 +1,5 @@
-/** A search text as matched: lower case, with whitespace as single spaces. */
-export const normalizeQuery = (query) => query?.trim().replace(/\s+/g, ' ').toLowerCase() ?? '';
+/** A text as searched: lower case, with whitespace as single spaces. */
+export const normalizeText = (text) => text?.trim().replace(/\s+/g, ' ').toLowerCase() ?? '';
 
 /**
  * The text of `element` in lower case with whitespace and line breaks as single spaces, as shown,
@@ -42,7 +42,7 @@ export function highlightMatches(name, elements, query) {
   if (!highlights) {
     return;
   }
-  query = normalizeQuery(query);
+  query = normalizeText(query);
   if (!query) {
     highlights.delete(name);
     return;

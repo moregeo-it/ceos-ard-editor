@@ -37,10 +37,10 @@ export function renderMarkdown(text) {
 const shownTexts = new Map();
 
 /**
- * The text of Markdown as shown, without formatting, followed by the URLs of its links. Whitespace
- * and line breaks become single spaces, like `highlightMatches` sees them.
+ * The texts to search in Markdown: the text as shown, without formatting and with line breaks as
+ * spaces, then each URL of its links on its own.
  */
-export function markdownText(text) {
+export function markdownTexts(text) {
   let shown = shownTexts.get(text);
   if (shown === undefined) {
     const template = document.createElement('template');
@@ -49,9 +49,7 @@ export function markdownText(text) {
       lineBreak.replaceWith(' ');
     }
     const links = [...template.content.querySelectorAll('a[href]')];
-    shown = [template.content.textContent, ...links.map((link) => link.getAttribute('href'))]
-      .join(' ')
-      .replace(/\s+/g, ' ');
+    shown = [template.content.textContent, ...links.map((link) => link.getAttribute('href'))];
     shownTexts.set(text, shown);
   }
   return shown;
