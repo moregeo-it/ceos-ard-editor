@@ -790,6 +790,23 @@ test.describe('Comments search and filters', () => {
     await expect(threads(page)).toHaveCount(0);
   });
 
+  test('the kept search stays highlighted after Propose', async ({ page, api }) => {
+    api.threads = [thread({ id: 't1', path: '/README.md', body: 'On the readme' })];
+    await openWorkspace(page);
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    await search(page).fill('readme');
+    // In the file name and the comment
+    await expect.poll(() => highlights(page)).toBe(2);
+
+    await page.getByRole('button', { name: 'Propose' }).click();
+    await expect(page.locator('.changes-overview')).toBeVisible();
+    await expect.poll(() => highlights(page)).toBe(0);
+    await page.getByRole('button', { name: 'Editor' }).click();
+    await expect(search(page)).toHaveValue('readme');
+    await expect(threads(page)).toHaveCount(1);
+    await expect.poll(() => highlights(page)).toBe(2);
+  });
+
   test('switching tabs keeps the filters, a comment count replaces them', async ({ page, api }) => {
     api.threads = [
       thread({ id: 't1', path: FILE, body: 'On accuracy', author: OTHER }),
