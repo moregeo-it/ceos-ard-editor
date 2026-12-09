@@ -49,6 +49,7 @@
           <template #activator="{ props }">
             <v-btn
               v-bind="props"
+              variant="flat"
               color="primary"
               class="ml-2"
               :prepend-icon="icons.download"
@@ -70,6 +71,7 @@
       </template>
       <v-spacer v-else />
       <v-btn
+        variant="flat"
         color="primary"
         min-width="0"
         class="ml-2 px-2"
