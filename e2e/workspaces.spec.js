@@ -119,6 +119,15 @@ test.describe('Workspaces', () => {
     ).toBeVisible();
   });
 
+  test('the welcome does not show the filters', async ({ page, api }) => {
+    api.workspaces = [];
+    await openWorkspaces(page);
+
+    await expect(page.getByText('Create your first workspace')).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Status' })).toHaveCount(0);
+    await expect(page.getByRole('group', { name: 'Owner' })).toHaveCount(0);
+  });
+
   test('the first workspace discloses the CEOS-ARD fork', async ({ page, api }) => {
     api.workspaces = [];
     const dialog = await openCreateDialog(page);
