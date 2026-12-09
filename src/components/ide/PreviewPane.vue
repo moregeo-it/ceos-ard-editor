@@ -33,15 +33,13 @@
         />
         <v-btn
           v-if="hasProblems"
-          :variant="showProblems ? 'flat' : 'tonal'"
+          variant="tonal"
           :color="problemCounts.errors ? 'error' : 'warning'"
           :prepend-icon="problemCounts.errors ? icons.error : icons.warning"
           class="ml-2"
           :title="problemsLabel"
           :aria-label="problemsLabel"
-          :aria-pressed="showProblems"
-          :readonly="!canSwitchProblems"
-          @click="toggleProblems"
+          @click="problemsOpen = true"
         >
           {{ problemCounts.errors + problemCounts.warnings }}
         </v-btn>
@@ -100,10 +98,27 @@
       </div>
 
       <div v-else-if="showProblems" class="fill-height overflow-y-auto">
+        <div class="d-flex align-center pl-4 pr-2 pt-2">
+          <h2 class="text-subtitle-1">Problems</h2>
+          <v-spacer />
+          <v-btn
+            v-if="canSwitchProblems"
+            :icon="icons.close"
+            variant="text"
+            size="small"
+            title="Back to the preview"
+            aria-label="Back to the preview"
+            @click="problemsOpen = false"
+          />
+        </div>
         <v-alert v-if="buildFailed" type="error" variant="tonal" class="ma-4">
           The preview could not be built because of these problems.
         </v-alert>
-        <ProblemsList :problems="problemsStore.buildProblems" class="ma-4" />
+        <ProblemsList
+          :problems="problemsStore.buildProblems"
+          class="ma-4"
+          @open="exitReadingMode"
+        />
       </div>
 
       <v-alert v-else-if="!previewHtml" type="info" variant="tonal" class="ma-4">
@@ -144,6 +159,7 @@ import { useWorkspacesStore } from '@/stores/workspaces';
 import {
   mdiAlertCircleOutline,
   mdiAlertOutline,
+  mdiClose,
   mdiDownload,
   mdiFullscreen,
   mdiFullscreenExit,
@@ -206,6 +222,7 @@ export default {
         error: mdiAlertCircleOutline,
         info: mdiInformationOutline,
         warning: mdiAlertOutline,
+        close: mdiClose,
         readingMode: mdiFullscreen,
         exitReadingMode: mdiFullscreenExit,
       },
@@ -403,11 +420,6 @@ export default {
     },
   },
   methods: {
-    toggleProblems() {
-      if (this.canSwitchProblems) {
-        this.problemsOpen = !this.showProblems;
-      }
-    },
     toggleReadingMode() {
       if (this.readingMode) {
         this.exitReadingMode();

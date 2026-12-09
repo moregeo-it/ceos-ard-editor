@@ -1021,10 +1021,11 @@ test.describe('Problems', () => {
 
     await expect(page.getByText('The preview could not be built')).toBeVisible();
     await expect(page.locator('.v-snackbar')).toHaveCount(0);
-    // Without a preview, there's nothing to switch to
-    const button = page.getByRole('button', { name: 'Problems: 1 error, 1 warning' });
-    await expect(button).toHaveAttribute('aria-pressed', 'true');
-    await expect(button).toHaveText('2');
+    await expect(page.getByRole('button', { name: 'Problems: 1 error, 1 warning' })).toHaveText(
+      '2',
+    );
+    // Without a preview, there's nothing to go back to
+    await expect(page.getByRole('button', { name: 'Back to the preview' })).toHaveCount(0);
     await expect(page.getByText('PFS NRB')).toBeVisible();
 
     await page.getByText("Unknown type 'SAR'").click();
@@ -1095,17 +1096,31 @@ test.describe('Problems', () => {
       }),
     );
 
-    // A successful build keeps the preview; the button switches between it and the problems
-    const button = page.getByRole('button', { name: 'Problems: 1 warning' });
-    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    // A successful build keeps the preview; the button opens the problems
     await expect(page.locator('.preview-iframe')).toBeVisible();
-    await button.click();
-    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Problems: 1 warning' }).click();
     await expect(page.getByText('Deprecated building block')).toBeVisible();
     await expect(page.locator('.preview-iframe')).toBeHidden();
     await expect(page.getByText('The preview could not be built')).toHaveCount(0);
-    await button.click();
+    await page.getByRole('button', { name: 'Back to the preview' }).click();
     await expect(page.frameLocator('.preview-iframe').locator('h1')).toBeVisible();
+  });
+
+  test('opening a problem leaves the reading mode', async ({ page, api }) => {
+    // A successful build, as reading mode needs a preview
+    api.problems = {
+      build: { ...failedBuild([{ ...ERROR, severity: 'warning' }]).build, status: 'succeeded' },
+    };
+    await openWorkspace(page);
+    await expect(page.frameLocator('.preview-iframe').locator('h1')).toBeVisible();
+    await page.getByRole('button', { name: 'Reading mode', exact: true }).click();
+    await expect(page.locator('.reading-mode')).toBeVisible();
+    await page.getByRole('button', { name: 'Problems: 1 warning' }).click();
+
+    await page.getByText("Unknown type 'SAR'").click();
+    await expect(page.locator('.reading-mode')).toHaveCount(0);
+    const editor = page.locator('.v-window-item--active .cm-editor');
+    await expect(editor.locator('.cm-activeLine')).toHaveText('type: SAR');
   });
 });
 

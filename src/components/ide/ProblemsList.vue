@@ -5,11 +5,12 @@
       <v-list-item
         v-for="(problem, index) in group.problems"
         :key="index"
-        :prepend-icon="group.icon"
-        :base-color="group.color"
         :link="!!problem.file"
         @click="open(problem)"
       >
+        <template #prepend>
+          <v-icon :icon="group.icon" :color="group.color" />
+        </template>
         <v-list-item-title class="text-wrap text-body-2 text-high-emphasis">
           {{ problem.message }}
         </v-list-item-title>
@@ -37,6 +38,7 @@ export default {
       required: true,
     },
   },
+  emits: ['open'],
   computed: {
     groups() {
       const errors = this.problems.filter((problem) => problem.severity === 'error');
@@ -71,6 +73,7 @@ export default {
       if (!problem.file) {
         return;
       }
+      this.$emit('open', problem);
       const position = problem.line ? { line: problem.line, column: problem.column } : null;
       useEditorStore()
         .show(problemPath(problem), !!position, position)
