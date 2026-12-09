@@ -33,13 +33,15 @@
         />
         <v-btn
           v-if="hasProblems"
-          variant="tonal"
+          :variant="canSwitchProblems && showProblems ? 'flat' : 'tonal'"
           :color="problemCounts.errors ? 'error' : 'warning'"
           :prepend-icon="problemCounts.errors ? icons.error : icons.warning"
           class="ml-2"
           :title="problemsLabel"
           :aria-label="problemsLabel"
-          @click="problemsOpen = true"
+          :aria-pressed="canSwitchProblems ? showProblems : undefined"
+          :readonly="!canSwitchProblems"
+          @click="problemsOpen = !showProblems"
         >
           {{ problemCounts.errors + problemCounts.warnings }}
         </v-btn>

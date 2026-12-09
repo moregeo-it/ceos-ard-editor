@@ -1026,6 +1026,9 @@ test.describe('Problems', () => {
     );
     // Without a preview, there's nothing to go back to
     await expect(page.getByRole('button', { name: 'Back to the preview' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Problems/ })).not.toHaveAttribute(
+      'aria-pressed',
+    );
     await expect(page.getByText('PFS NRB')).toBeVisible();
 
     await page.getByText("Unknown type 'SAR'").click();
@@ -1096,13 +1099,20 @@ test.describe('Problems', () => {
       }),
     );
 
-    // A successful build keeps the preview; the button opens the problems
+    // A successful build keeps the preview; the button switches to the problems and back, as does ×
+    const button = page.getByRole('button', { name: 'Problems: 1 warning' });
     await expect(page.locator('.preview-iframe')).toBeVisible();
-    await page.getByRole('button', { name: 'Problems: 1 warning' }).click();
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByText('Deprecated building block')).toBeVisible();
     await expect(page.locator('.preview-iframe')).toBeHidden();
     await expect(page.getByText('The preview could not be built')).toHaveCount(0);
+    await button.click();
+    await expect(page.frameLocator('.preview-iframe').locator('h1')).toBeVisible();
+    await button.click();
     await page.getByRole('button', { name: 'Back to the preview' }).click();
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
     await expect(page.frameLocator('.preview-iframe').locator('h1')).toBeVisible();
   });
 
