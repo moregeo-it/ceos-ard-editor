@@ -115,15 +115,16 @@
             />
             <v-divider />
             <v-treeview
-              v-model:selected="commentsStore.paths"
+              :selected="commentsStore.paths"
               :items="pathTree"
               :search="pathSearch"
               item-value="value"
               item-title="title"
               selectable
-              select-strategy="trunk"
+              select-strategy="independent"
               open-all
               density="compact"
+              @update:selected="selectPaths"
             >
               <template #prepend="{ item, isOpen }">
                 <v-icon :icon="pathIcon(item, isOpen)" size="small" />
@@ -312,7 +313,8 @@ export default {
               value: 'resolved',
               title: 'Include resolved',
               hint: 'Also show the threads that were resolved',
-              count: count('status', (thread) => thread.status === 'resolved'),
+              // Adds to the shown threads, unlike the other options
+              count: `+${count('status', (thread) => thread.status === 'resolved')}`,
             },
           ],
         },
@@ -468,6 +470,15 @@ export default {
   methods: {
     startThread() {
       openCommentDialog(this.$root, this.commentsStore.paths[0]);
+    },
+    // A checked file or folder replaces the checked ones it contains or lies in
+    selectPaths(paths) {
+      const added = paths.filter((path) => !this.commentsStore.paths.includes(path));
+      this.commentsStore.paths = paths.filter(
+        (path) =>
+          added.includes(path) ||
+          !added.some((other) => isWithin(path, other) || isWithin(other, path)),
+      );
     },
     removePath(path) {
       this.commentsStore.paths = this.commentsStore.paths.filter((other) => other !== path);

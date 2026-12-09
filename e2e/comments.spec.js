@@ -83,7 +83,7 @@ test.describe('Comments', () => {
     await expect(page.getByText('No open comments.')).toBeVisible();
 
     await page.getByRole('button', { name: 'Show filters' }).click();
-    await filterChip(page, 'Include resolved 1').click();
+    await filterChip(page, 'Include resolved +1').click();
     await expect(threads(page)).toContainText('Resolved by jdoe');
     await threads(page).getByRole('button', { name: 'Reopen thread' }).click();
     await expect(threads(page).getByText('Resolved', { exact: true })).toHaveCount(0);
@@ -529,7 +529,7 @@ test.describe('Comments', () => {
     );
     await expect(threads(page)).toHaveCount(0);
     await page.getByRole('button', { name: 'Show filters' }).click();
-    await filterChip(page, 'Include resolved 1').click();
+    await filterChip(page, 'Include resolved +1').click();
     await expect(threads(page).getByPlaceholder('Reply…')).toHaveValue('Half a reply');
 
     await threads(page).getByRole('button', { name: 'Reply' }).click();
@@ -661,7 +661,7 @@ test.describe('Comments search and filters', () => {
     await expect(result(page)).toHaveText('1 of 4 threads');
     await expect.poll(() => highlights(page)).toBe(1);
     await page.getByRole('button', { name: 'Show filters' }).click();
-    await expect(filterChip(page, 'Include resolved 0')).toBeVisible();
+    await expect(filterChip(page, 'Include resolved +0')).toBeVisible();
 
     // Also across the segments of a path
     await search(page).fill('glossary/acc');
@@ -701,12 +701,17 @@ test.describe('Comments search and filters', () => {
     await page.getByRole('combobox', { name: 'Files / Folders' }).click();
     await pathCheckbox(page, /^glossary\s*2$/).check();
     await expect(threads(page)).toHaveCount(2);
-    // A folder includes its files
-    await expect(pathCheckbox(page, /^accuracy\.yaml\s*1$/)).toBeChecked();
+    // A file in a checked folder replaces the folder, and the other way round
+    await pathCheckbox(page, /^accuracy\.yaml\s*1$/).check();
+    await expect(threads(page)).toHaveCount(1);
+    await expect(pathCheckbox(page, /^glossary\s*2$/)).not.toBeChecked();
+    await pathCheckbox(page, /^glossary\s*2$/).check();
+    await expect(threads(page)).toHaveCount(2);
+    await expect(pathCheckbox(page, /^accuracy\.yaml\s*1$/)).not.toBeChecked();
     await pathCheckbox(page, /^README\.md\s*1$/).check();
     await expect(threads(page)).toHaveCount(3);
     await page.keyboard.press('Escape');
-    await filterChip(page, 'Include resolved 1').click();
+    await filterChip(page, 'Include resolved +1').click();
     await expect(threads(page)).toHaveCount(4);
     await expect(result(page)).toHaveText('4 of 4 threads');
 
@@ -722,6 +727,26 @@ test.describe('Comments search and filters', () => {
     await expect(page.locator('.comments-filter')).toHaveCount(0);
     await expect(threads(page)).toHaveCount(3);
     await expect(badge(page)).toBeHidden();
+  });
+
+  test('the only commented file of a folder stays a file in the filter', async ({ page, api }) => {
+    api.threads = [
+      thread({ id: 't1', path: FILE, body: 'On accuracy' }),
+      thread({ id: 't2', path: '/README.md', body: 'On the readme' }),
+    ];
+    await openWorkspace(page);
+    // Loads the file, which "Add Comment" needs
+    await row(page, 'glossary').click();
+    await expect(row(page, 'accuracy.yaml')).toBeVisible();
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    await page.getByRole('button', { name: 'Show filters' }).click();
+    await page.getByRole('combobox', { name: 'Files / Folders' }).click();
+    await pathCheckbox(page, /^accuracy\.yaml\s*1$/).check();
+    await expect(pathCheckbox(page, /^glossary\s*1$/)).not.toBeChecked();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.comments-path-chip')).toHaveCount(1);
+    await expect(page.locator('.comments-path-chip')).toContainText('accuracy.yaml');
+    await expect(page.getByRole('button', { name: 'Add Comment' })).toBeVisible();
   });
 
   test('the keyboard removes a file or folder from the filter', async ({ page, api }) => {
@@ -775,7 +800,7 @@ test.describe('Comments search and filters', () => {
     await page.getByRole('tab', { name: /Comments/ }).click();
     await search(page).fill('readme');
     await page.getByRole('button', { name: 'Show filters' }).click();
-    await filterChip(page, 'Include resolved 1').click();
+    await filterChip(page, 'Include resolved +1').click();
     await expect(threads(page)).toHaveCount(1);
 
     await page.getByRole('tab', { name: 'Files' }).click();
