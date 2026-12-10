@@ -5,6 +5,7 @@
         <v-card-title>Comment on {{ fileName }}</v-card-title>
         <v-card-subtitle><FilePath :path="path" /></v-card-subtitle>
         <v-card-text>
+          <blockquote v-if="quote" class="comment-quote text-body-2 mb-3">{{ quote }}</blockquote>
           <v-textarea
             v-model="body"
             label="Comment"
@@ -53,6 +54,11 @@ export default {
       type: String,
       required: true,
     },
+    // The selected text the comment is on
+    quote: {
+      type: String,
+      default: null,
+    },
   },
   data() {
     return {
@@ -78,3 +84,17 @@ export default {
   },
 };
 </script>
+
+<style scoped>
+.comment-quote {
+  border-left: 3px solid #ffb300;
+  padding: 2px 0 2px 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+</style>

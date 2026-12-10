@@ -7,14 +7,21 @@ const commentUrl = (workspaceId, threadId, commentId) =>
 
 /** Comment threads on the files of a workspace. Every change resolves to the whole thread. */
 export default {
-  /** All threads of the workspace, newest first. Everyone with access. */
-  async listThreads(workspaceId) {
-    return api.get(threadsUrl(workspaceId));
+  /** All threads of the workspace, or of one file (`path`), newest first. Everyone with access. */
+  async listThreads(workspaceId, { path = null } = {}) {
+    const query = path ? `?${new URLSearchParams({ path })}` : '';
+    return api.get(`${threadsUrl(workspaceId)}${query}`);
   },
 
-  /** Start a thread on a file with its first comment. Owner and commenters. */
-  async createThread(workspaceId, path, body) {
-    return api.post(threadsUrl(workspaceId), { path, body });
+  /**
+   * Start a thread with its first comment, on a file or on text selected in it (`selection`, see
+   * SourceSelection and FormSelection in the server's openapi.yaml). Owner and commenters.
+   */
+  async createThread(workspaceId, path, body, selection = null) {
+    return api.post(
+      threadsUrl(workspaceId),
+      selection ? { path, body, selection } : { path, body },
+    );
   },
 
   /** Resolve or reopen a thread ('resolved' | 'open'). Owner and commenters. */
