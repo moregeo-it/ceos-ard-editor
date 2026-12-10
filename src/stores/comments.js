@@ -322,8 +322,10 @@ export const useCommentsStore = defineStore('comments', {
         return;
       }
       const started = workspaceSession();
-      // Right away, so it isn't marked twice; the server's time replaces it, as clocks differ
-      const pending = new Date().toISOString();
+      // Read up to the newest comment shown, right away so it isn't marked twice. Not the browser's
+      // clock, which can differ from the server's; the server's read time replaces it.
+      const newest = Math.max(...thread.comments.map((comment) => Date.parse(comment.created_at)));
+      const pending = new Date(newest).toISOString();
       this.reads[thread.id] = pending;
       try {
         const read = await commentService.markRead(workspaceId, thread.id);
@@ -389,6 +391,7 @@ export function registerCommentsEventListeners() {
   on(EVENTS.THREAD_CREATED, (event) => useCommentsStore().upsert(event.thread));
   on(EVENTS.THREAD_UPDATED, (event) => useCommentsStore().upsert(event.thread));
   on(EVENTS.THREAD_DELETED, (event) => useCommentsStore().remove(event.thread_id));
+  on(EVENTS.THREAD_READ, ({ read }) => useCommentsStore().noteRead(read.thread_id, read.read_at));
 
   on(EVENTS.FILE_RENAMED, (event) => {
     useCommentsStore().movePath(event.old_path ?? event.path, event.file?.path);

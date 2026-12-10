@@ -17,12 +17,17 @@ export function trackReading(element, onRead) {
   };
   const observer = new IntersectionObserver(
     ([entry]) => {
-      visible =
+      const shown =
         entry.isIntersecting &&
         (entry.intersectionRatio >= 0.5 || entry.intersectionRect.height >= 120);
-      start();
+      // Scrolling within a shown element doesn't start the wait again
+      if (shown !== visible) {
+        visible = shown;
+        start();
+      }
     },
-    { threshold: [0, 0.1, 0.25, 0.5] },
+    // The small ones tell when 120 pixels of a very tall element are in view
+    { threshold: [0, 0.01, 0.02, 0.05, 0.1, 0.25, 0.5] },
   );
   observer.observe(element);
   document.addEventListener('visibilitychange', start);

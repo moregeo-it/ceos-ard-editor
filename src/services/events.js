@@ -65,6 +65,8 @@ export const EVENTS = Object.freeze({
   THREAD_CREATED: 'thread.created',
   THREAD_UPDATED: 'thread.updated',
   THREAD_DELETED: 'thread.deleted',
+  // Only to the reader, e.g. from their other tabs
+  THREAD_READ: 'thread.read',
   WORKSPACE_ARCHIVED: 'workspace.archived',
   WORKSPACE_DELETED: 'workspace.deleted',
   WORKSPACE_SYNCED: 'workspace.synced',

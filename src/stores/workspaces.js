@@ -25,6 +25,13 @@ const LIST_CHANGES = new Set([
   EVENTS.COLLABORATOR_ADDED,
   EVENTS.COLLABORATOR_UPDATED,
 ]);
+// What changes the unread counts on the cards
+const UNREAD_CHANGES = new Set([
+  EVENTS.THREAD_CREATED,
+  EVENTS.THREAD_UPDATED,
+  EVENTS.THREAD_DELETED,
+  EVENTS.THREAD_READ,
+]);
 // Tasks of a queue run one at a time, so an older response can't undo a later change. Reset when
 // the user's stream stops, so nothing of a logged-out user is applied or blocks the queues.
 function createQueue() {
@@ -46,6 +53,12 @@ const listQueue = createQueue();
 // Saves of the preview selection, which don't wait for the list
 const selectionQueue = createQueue();
 let queueGeneration = 0;
+// A reload of the unread counts waits in the list queue, so a burst of events shares it
+let unreadPending = false;
+
+/** The number of unread comment threads by workspace id. */
+const toUnreadThreads = (unread) =>
+  Object.fromEntries(unread.map((entry) => [entry.workspace_id, entry.unread_threads]));
 
 /** The user's workspaces, and the number of unread comment threads by workspace id. */
 async function fetchList() {
@@ -57,12 +70,7 @@ async function fetchList() {
       return [];
     }),
   ]);
-  return {
-    workspaces,
-    unreadThreads: Object.fromEntries(
-      unread.map((entry) => [entry.workspace_id, entry.unread_threads]),
-    ),
-  };
+  return { workspaces, unreadThreads: toUnreadThreads(unread) };
 }
 
 function sameList(a, b) {
@@ -217,6 +225,9 @@ export const useWorkspacesStore = defineStore('workspaces', {
 
     /** A change to the user's workspaces from their stream; the list refetches when it is shown. */
     applyListEvent(event) {
+      if (UNREAD_CHANGES.has(event.type)) {
+        return this.refreshUnread();
+      }
       if (!LIST_REMOVALS.has(event.type) && !LIST_CHANGES.has(event.type)) {
         return Promise.resolve();
       }
@@ -226,7 +237,30 @@ export const useWorkspacesStore = defineStore('workspaces', {
         .catch((error) => console.error('Error applying a change to the workspaces:', error));
     },
 
+    /** The unread counts reloaded while the list is shown; it reloads them anyway when shown again. */
+    refreshUnread() {
+      if (unreadPending || router.currentRoute.value.name !== 'workspaces') {
+        return Promise.resolve();
+      }
+      unreadPending = true;
+      const generation = queueGeneration;
+      return listQueue
+        .add(async () => {
+          // Events from now on may come after this response, so they queue another reload
+          unreadPending = false;
+          if (generation !== queueGeneration) {
+            return;
+          }
+          const unread = await commentService.unreadCounts();
+          if (generation === queueGeneration) {
+            this.unreadThreads = toUnreadThreads(unread);
+          }
+        })
+        .catch((error) => console.error('Error refreshing the unread comment threads:', error));
+    },
+
     resetQueues() {
+      unreadPending = false;
       queueGeneration++;
       listQueue.reset();
       selectionQueue.reset();
