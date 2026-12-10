@@ -33,3 +33,24 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
 export function renderMarkdown(text) {
   return DOMPurify.sanitize(marked.parse(text ?? ''), { ADD_ATTR: ['target'] });
 }
+
+const shownTexts = new Map();
+
+/**
+ * The texts to search in Markdown: the text as shown, without formatting and with line breaks as
+ * spaces, then each URL of its links on its own.
+ */
+export function markdownTexts(text) {
+  let shown = shownTexts.get(text);
+  if (shown === undefined) {
+    const template = document.createElement('template');
+    template.innerHTML = renderMarkdown(text);
+    for (const lineBreak of template.content.querySelectorAll('br')) {
+      lineBreak.replaceWith(' ');
+    }
+    const links = [...template.content.querySelectorAll('a[href]')];
+    shown = [template.content.textContent, ...links.map((link) => link.getAttribute('href'))];
+    shownTexts.set(text, shown);
+  }
+  return shown;
+}

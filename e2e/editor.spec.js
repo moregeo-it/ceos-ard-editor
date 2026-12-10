@@ -493,6 +493,61 @@ test.describe('Editor', () => {
     await expect(row(page, 'metadata-machine-readable.yaml')).toHaveCount(0);
   });
 
+  test('search highlights its matches in the names and excerpts', async ({ page }) => {
+    const highlighted = () =>
+      page.evaluate(() =>
+        [...(CSS.highlights.get('files-search') ?? [])].map((range) => range.toString()),
+      );
+    await openWorkspace(page);
+    const search = page.getByRole('textbox', { name: 'Search files and folders…' });
+
+    await search.fill('Machine Readable');
+    await expect(page.locator('.file-tree')).toContainText('Metadata shall be machine readable.');
+    await expect.poll(highlighted).toEqual(['machine readable']);
+
+    await search.fill('document');
+    await expect(page.locator('.file-tree-row').filter({ hasText: 'document.yaml' })).toHaveCount(
+      2,
+    );
+    await expect.poll(highlighted).toEqual(['document', 'document']);
+
+    // Kept when coming back from Propose
+    await page.getByRole('button', { name: 'Propose' }).click();
+    await expect(page.locator('.changes-overview')).toBeVisible();
+    await expect.poll(highlighted).toEqual([]);
+    await page.getByRole('button', { name: 'Editor' }).click();
+    await expect(search).toHaveValue('document');
+    await expect.poll(highlighted).toEqual(['document', 'document']);
+
+    // Too short to search: nothing highlighted in the tree
+    await search.fill('do');
+    await expect(row(page, 'pfs')).toBeVisible();
+    await expect.poll(highlighted).toEqual([]);
+  });
+
+  test('the search filters show how many are set', async ({ page }) => {
+    await openWorkspace(page);
+    const field = page.locator('.v-field').filter({
+      has: page.getByRole('textbox', { name: 'Search files and folders…' }),
+    });
+    const toggle = field.getByRole('button', { name: 'Show filters' });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(field.locator('.v-badge__badge')).toBeHidden();
+
+    await toggle.click();
+    await expect(field.getByRole('button', { name: 'Hide filters' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    await page.locator('.v-select').filter({ hasText: 'Type' }).click();
+    await page
+      .locator('.v-overlay--active .v-list-item')
+      .filter({ hasText: /^Requirement$/ })
+      .click();
+    await page.keyboard.press('Escape');
+    await expect(field.locator('.v-badge__badge')).toHaveText('1');
+  });
+
   test('only the latest search shows its results', async ({ page }) => {
     let release;
     const released = new Promise((resolve) => (release = resolve));

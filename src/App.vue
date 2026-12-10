@@ -141,6 +141,13 @@ a:hover {
   text-decoration: none;
 }
 
+/* Search matches, see utils/highlight.js */
+::highlight(comments-search),
+::highlight(files-search) {
+  background-color: var(--ceos-highlight);
+  color: inherit;
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     --ceos-highlight: rgba(255, 213, 79, 0.2);

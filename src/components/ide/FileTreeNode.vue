@@ -77,7 +77,7 @@
           <CommentCount v-if="item.type === 'file'" :path="item.path" class="ml-1 flex-shrink-0" />
           <FileStatusBadge v-if="item.status" :status="item.status" class="ml-2" />
         </div>
-        <div v-if="item.excerpt" class="text-caption text-pre-wrap text-subtle">
+        <div v-if="item.excerpt" class="file-tree-excerpt text-caption text-pre-wrap text-subtle">
           {{ item.excerpt }}
         </div>
       </div>

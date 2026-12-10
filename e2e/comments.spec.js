@@ -630,7 +630,8 @@ test.describe('Comments search and filters', () => {
       .locator('.comments-paths-menu .v-treeview-item')
       .filter({ hasText: text })
       .getByRole('checkbox');
-  const badge = (page) => page.locator('.v-field .v-badge__badge');
+  const badge = (page) =>
+    page.locator('.v-field', { has: search(page) }).locator('.v-badge__badge');
   const highlights = (page) =>
     page.evaluate(() => CSS.highlights.get('comments-search')?.size ?? 0);
 
@@ -788,6 +789,72 @@ test.describe('Comments search and filters', () => {
     await expect(threads(page)).toHaveCount(1);
     await search(page).fill('gone');
     await expect(threads(page)).toHaveCount(0);
+  });
+
+  test('the search looks at the comments as shown', async ({ page, api }) => {
+    api.threads = [
+      thread({ id: 't1', path: FILE, body: 'Cite **ISO** 19157 here' }),
+      thread({ id: 't2', path: '/README.md', body: 'See [the spec](https://example.com/iso)' }),
+    ];
+    await openWorkspace(page);
+    await page.getByRole('tab', { name: /Comments/ }).click();
+
+    // Across the formatting, highlighted as one match
+    await search(page).fill('iso 19157');
+    await expect(threads(page)).toHaveCount(1);
+    await expect(threads(page)).toContainText('Cite ISO 19157 here');
+    await expect.poll(() => highlights(page)).toBe(1);
+
+    // In the hidden URL of a link, which marks the link
+    await search(page).fill('example.com');
+    await expect(threads(page)).toHaveCount(1);
+    await expect
+      .poll(() =>
+        page.evaluate(() => [...CSS.highlights.get('comments-search')].map((r) => r.toString())),
+      )
+      .toEqual(['the spec']);
+    await search(page).fill('the spec');
+    await expect(threads(page)).toHaveCount(1);
+    await expect.poll(() => highlights(page)).toBe(1);
+
+    // Not across the shown text and the URL
+    await search(page).fill('spec https');
+    await expect(page.getByText('No comments match.')).toBeVisible();
+  });
+
+  test('whitespace and line breaks count as one space, as shown', async ({ page, api }) => {
+    api.threads = [
+      thread({ id: 't1', path: FILE, body: 'Cite ISO   19157\nin the next line' }),
+      thread({ id: 't2', path: '/my  folder/notes.yaml', body: 'On the notes' }),
+    ];
+    const highlighted = () =>
+      page.evaluate(() =>
+        [...(CSS.highlights.get('comments-search') ?? [])].map((range) => range.toString()),
+      );
+    await openWorkspace(page);
+    await page.getByRole('tab', { name: /Comments/ }).click();
+
+    for (const query of ['iso 19157', 'iso  19157']) {
+      await search(page).fill(query);
+      await expect(threads(page)).toHaveCount(1);
+      await expect.poll(highlighted).toEqual(['ISO   19157']);
+    }
+
+    // Across the line break, but not as if it weren't there
+    await search(page).fill('19157 in');
+    await expect(threads(page)).toHaveCount(1);
+    await expect.poll(highlighted).toEqual(['19157in']);
+    await search(page).fill('19157in');
+    await expect(page.getByText('No comments match.')).toBeVisible();
+    await expect.poll(highlighted).toEqual([]);
+
+    // Also in paths, e.g. when pasting one
+    for (const query of ['my  folder/notes', 'my folder/notes']) {
+      await search(page).fill(query);
+      await expect(threads(page)).toHaveCount(1);
+      await expect(threads(page)).toContainText('On the notes');
+      await expect.poll(highlighted).toHaveLength(1);
+    }
   });
 
   test('the kept search stays highlighted after Propose', async ({ page, api }) => {
