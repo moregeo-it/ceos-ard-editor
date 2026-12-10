@@ -3,6 +3,7 @@ import previewService from '@/services/preview.service';
 
 import { useEditorStore } from './editor';
 import { useNotificationsStore } from './notifications';
+import { useProblemsStore } from './problems';
 import { useTypesStore } from './types';
 import { useWorkspacesStore } from './workspaces';
 
@@ -114,6 +115,7 @@ export const usePreviewStore = defineStore('preview', {
       }
 
       const shouldBuild = build && workspacesStore.isOwner;
+      const selection = [...workspace.selection];
       const started = workspaceSession();
       this.isGenerating = true;
       try {
@@ -129,8 +131,11 @@ export const usePreviewStore = defineStore('preview', {
         if (started !== workspaceSession()) {
           return;
         }
-        // No build for this list yet: the owner's next build arrives as preview.generated
-        if (error.status !== 404 || shouldBuild) {
+        if (error.status === 422 && shouldBuild) {
+          // The content has problems, which the pane lists instead of the preview
+          useProblemsStore().setFailedBuild(selection, error.details?.detail?.problems);
+        } else if (error.status !== 404 || shouldBuild) {
+          // A 404 means no build for this list yet: the next one arrives as preview.generated
           notifications.error(`Failed to generate preview: ${error.message}`);
         }
         this.setPreviewHtml('');

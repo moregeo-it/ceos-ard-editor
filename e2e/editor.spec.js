@@ -1056,6 +1056,219 @@ test.describe('Preview', () => {
   });
 });
 
+test.describe('Problems', () => {
+  const ERROR = {
+    file: 'pfs/NRB/document.yaml',
+    line: 2,
+    column: 7,
+    severity: 'error',
+    message: "Unknown type 'SAR'",
+  };
+  const WARNING = { pfs: 'NRB', severity: 'warning', message: 'Deprecated building block' };
+
+  const failedBuild = (problems) => ({
+    build: { status: 'failed', finished: '2026-12-09T10:00:00Z', selection: ['NRB'], problems },
+  });
+
+  test('a failed build lists its problems instead of the preview', async ({ page, api }) => {
+    api.buildErrors = [ERROR, WARNING];
+    await openWorkspace(page);
+
+    await expect(page.getByText('The preview could not be built')).toBeVisible();
+    await expect(page.locator('.v-snackbar')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Problems: 1 error, 1 warning' })).toHaveText(
+      '2',
+    );
+    // Without a preview, there's nothing to go back to
+    await expect(page.getByRole('button', { name: 'Back to the preview' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Problems/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(page.getByText('PFS NRB')).toBeVisible();
+
+    await page.getByText("Unknown type 'SAR'").click();
+    const editor = page.locator('.v-window-item--active .cm-editor');
+    await expect(editor.locator('.cm-activeLine')).toHaveText('type: SAR');
+    await expect(editor.locator('.cm-lint-marker-error')).toHaveCount(1);
+  });
+
+  test('the markers go once the problems are fixed', async ({ page, api }) => {
+    let socket;
+    await page.routeWebSocket(WORKSPACE_EVENTS, (ws) => (socket = ws));
+    api.buildErrors = [ERROR];
+    await openWorkspace(page);
+    await page.getByText("Unknown type 'SAR'").click();
+    const editor = page.locator('.v-window-item--active .cm-editor');
+    // Shown once the lint ran, so none is pending any more
+    await expect(editor.locator('.cm-lint-marker-error')).toHaveCount(1);
+
+    api.problems = { build: { ...failedBuild([]).build, status: 'succeeded' } };
+    await expect.poll(() => socket).toBeTruthy();
+    socket.send(
+      JSON.stringify({
+        type: 'problems.updated',
+        ts: new Date().toISOString(),
+        actor_user_id: null,
+        check: 'build',
+        status: 'succeeded',
+        errors: 0,
+        warnings: 0,
+      }),
+    );
+
+    await expect(editor.locator('.cm-lint-marker-error')).toHaveCount(0);
+  });
+
+  test('others see the failed build instead of a missing preview', async ({ page, api }) => {
+    api.workspaces[0].viewer_role = 'readonly';
+    api.problems = failedBuild([ERROR]);
+    await page.route(`${API}/workspaces/ws-1/previews/current`, (route) =>
+      route.fulfill({ status: 404, json: { detail: 'No preview' } }),
+    );
+    await openWorkspace(page);
+
+    await expect(page.getByText('The preview could not be built')).toBeVisible();
+    await expect(page.getByText('The owner has not generated a preview yet')).toHaveCount(0);
+  });
+
+  test('the problems follow problems.updated', async ({ page, api }) => {
+    let socket;
+    await page.routeWebSocket(WORKSPACE_EVENTS, (ws) => (socket = ws));
+    await openWorkspace(page);
+    await expect(page.frameLocator('.preview-iframe').locator('h1')).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Problems/ })).toHaveCount(0);
+
+    api.problems = {
+      build: { ...failedBuild([WARNING]).build, status: 'succeeded' },
+    };
+    await expect.poll(() => socket).toBeTruthy();
+    socket.send(
+      JSON.stringify({
+        type: 'problems.updated',
+        ts: new Date().toISOString(),
+        actor_user_id: null,
+        check: 'build',
+        status: 'succeeded',
+        errors: 0,
+        warnings: 1,
+      }),
+    );
+
+    // A successful build keeps the preview; the button switches to the problems and back, as does ×
+    const button = page.getByRole('button', { name: 'Problems: 1 warning' });
+    await expect(page.locator('.preview-iframe')).toBeVisible();
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByText('Deprecated building block')).toBeVisible();
+    await expect(page.locator('.preview-iframe')).toBeHidden();
+    await expect(page.getByText('The preview could not be built')).toHaveCount(0);
+    await button.click();
+    await expect(page.frameLocator('.preview-iframe').locator('h1')).toBeVisible();
+    await button.click();
+    await page.getByRole('button', { name: 'Back to the preview' }).click();
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.frameLocator('.preview-iframe').locator('h1')).toBeVisible();
+  });
+
+  test('keeps the scroll position when the preview is rebuilt behind the problems', async ({
+    page,
+    api,
+  }) => {
+    let socket;
+    await page.routeWebSocket(WORKSPACE_EVENTS, (ws) => (socket = ws));
+    const tallPreview = (title) =>
+      `<!doctype html><html><head></head><body><h1 style="height: 5000px">${title}</h1></body></html>`;
+    api.previewHtml = tallPreview('First build');
+    api.problems = { build: { ...failedBuild([WARNING]).build, status: 'succeeded' } };
+    await openWorkspace(page);
+    const frame = page.frameLocator('.preview-iframe');
+    await expect(frame.locator('h1')).toHaveText('First build');
+    const iframe = page.locator('.preview-iframe');
+    await iframe.evaluate((element) => element.contentWindow.scrollTo(0, 1200));
+    const button = page.getByRole('button', { name: 'Problems: 1 warning' });
+    await button.click();
+    await expect(iframe).toBeHidden();
+
+    api.previewHtml = tallPreview('Second build');
+    await expect.poll(() => socket).toBeTruthy();
+    socket.send(
+      JSON.stringify({
+        type: 'preview.generated',
+        ts: new Date().toISOString(),
+        actor_user_id: 'user-1',
+        selection: ['NRB'],
+      }),
+    );
+    await expect(frame.locator('h1')).toHaveText('Second build');
+
+    await button.click();
+    await expect(iframe).toBeVisible();
+    await expect.poll(() => iframe.evaluate((element) => element.contentWindow.scrollY)).toBe(1200);
+  });
+
+  test('keeps the scroll position when the problems open while the preview loads', async ({
+    page,
+    api,
+  }) => {
+    let socket;
+    await page.routeWebSocket(WORKSPACE_EVENTS, (ws) => (socket = ws));
+    const tallPreview = (title) =>
+      `<!doctype html><html><head></head><body><h1 style="height: 5000px">${title}</h1></body></html>`;
+    api.previewHtml = tallPreview('First build');
+    api.problems = { build: { ...failedBuild([WARNING]).build, status: 'succeeded' } };
+    await openWorkspace(page);
+    const frame = page.frameLocator('.preview-iframe');
+    await expect(frame.locator('h1')).toHaveText('First build');
+    const iframe = page.locator('.preview-iframe');
+    await iframe.evaluate((element) => element.contentWindow.scrollTo(0, 1200));
+
+    let release;
+    const loaded = new Promise((resolve) => (release = resolve));
+    await page.route(`${API}/workspaces/ws-1/previews/current`, async (route) => {
+      await loaded;
+      await route.fallback();
+    });
+    api.previewHtml = tallPreview('Second build');
+    await expect.poll(() => socket).toBeTruthy();
+    socket.send(
+      JSON.stringify({
+        type: 'preview.generated',
+        ts: new Date().toISOString(),
+        actor_user_id: 'user-1',
+        selection: ['NRB'],
+      }),
+    );
+    await expect(iframe).toBeHidden();
+    const button = page.getByRole('button', { name: 'Problems: 1 warning' });
+    await button.click();
+    release();
+    await expect(frame.locator('h1')).toHaveText('Second build');
+
+    await button.click();
+    await expect(iframe).toBeVisible();
+    await expect.poll(() => iframe.evaluate((element) => element.contentWindow.scrollY)).toBe(1200);
+  });
+
+  test('opening a problem leaves the reading mode', async ({ page, api }) => {
+    // A successful build, as reading mode needs a preview
+    api.problems = {
+      build: { ...failedBuild([{ ...ERROR, severity: 'warning' }]).build, status: 'succeeded' },
+    };
+    await openWorkspace(page);
+    await expect(page.frameLocator('.preview-iframe').locator('h1')).toBeVisible();
+    await page.getByRole('button', { name: 'Reading mode', exact: true }).click();
+    await expect(page.locator('.reading-mode')).toBeVisible();
+    await page.getByRole('button', { name: 'Problems: 1 warning' }).click();
+
+    await page.getByText("Unknown type 'SAR'").click();
+    await expect(page.locator('.reading-mode')).toHaveCount(0);
+    const editor = page.locator('.v-window-item--active .cm-editor');
+    await expect(editor.locator('.cm-activeLine')).toHaveText('type: SAR');
+  });
+});
+
 test.describe('Upstream', () => {
   test('shows when the workspace is behind CEOS-ARD', async ({ page, api }) => {
     api.upstream = { behind_commits: 3, conflicting_files: [] };

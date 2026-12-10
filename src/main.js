@@ -10,6 +10,7 @@ import { registerCommentsEventListeners } from './stores/comments';
 import { registerFilesEventListeners } from './stores/files';
 import { registerEditorEventListeners } from './stores/editor';
 import { registerPreviewEventListeners } from './stores/preview';
+import { registerProblemsEventListeners } from './stores/problems';
 import { registerWorkspacesEventListeners } from './stores/workspaces';
 import { useNotificationsStore } from './stores/notifications';
 import { APP_TITLE } from '@/utils/branding';
@@ -29,6 +30,7 @@ registerCommentsEventListeners();
 registerFilesEventListeners();
 registerEditorEventListeners();
 registerPreviewEventListeners();
+registerProblemsEventListeners();
 registerWorkspacesEventListeners();
 useAuthStore().listenForOtherTabs();
 

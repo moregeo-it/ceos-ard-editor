@@ -1,22 +1,34 @@
 <template>
-  <CodeMirror class="code-editor" v-model="data" v-bind="settings" />
+  <CodeMirror
+    class="code-editor"
+    v-model="data"
+    v-bind="settings"
+    @ready="onReady"
+    @destroy="onDestroy"
+  />
 </template>
 
 <script>
 import BaseEditorMixin from './BaseEditorMixin';
 import CodeMirror from 'vue-codemirror6';
-import { keymap } from '@codemirror/view';
+import { StateEffect } from '@codemirror/state';
+import { EditorView, keymap } from '@codemirror/view';
 import { defaultKeymap, historyKeymap } from '@codemirror/commands';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { syntaxHighlighting } from '@codemirror/language';
 import { oneDarkHighlightStyle } from '@codemirror/theme-one-dark';
-import { linter, lintGutter } from '@codemirror/lint';
+import { forceLinting, linter, lintGutter } from '@codemirror/lint';
 import { markdown } from '@codemirror/lang-markdown';
 import { yaml } from '@codemirror/lang-yaml';
 import { bibtex } from '@citedrive/codemirror-lang-bibtex';
 import { hyperLink } from '@uiw/codemirror-extensions-hyper-link';
+import { useEditorStore } from '@/stores/editor';
+import { useProblemsStore } from '@/stores/problems';
+import { documentRange, toDiagnostic } from '@/utils/problems';
 
 const MAX_DIAGNOSTICS = 100;
+// forceLinting() does nothing unless a run is pending, e.g. after an edit
+const problemsChanged = StateEffect.define();
 
 export default {
   name: 'SourceCodeEditor',
@@ -25,6 +37,12 @@ export default {
     CodeMirror,
   },
   computed: {
+    editorStore() {
+      return useEditorStore();
+    },
+    problems() {
+      return useProblemsStore().forFile(this.file.path);
+    },
     fileExtension() {
       const path = this.file?.name ?? '';
       const filename = path.split('/').pop() ?? '';
@@ -62,12 +80,16 @@ export default {
       };
     },
     settings() {
-      const lintExtension = linter((view) => {
-        if (!this.languageExtension) {
-          return [];
-        }
-        return this.parseDiagnostics(this.languageExtension, view);
-      });
+      const lintExtension = linter(
+        (view) => [
+          ...this.parseDiagnostics(this.languageExtension, view),
+          ...this.problems.map((problem) => toDiagnostic(problem, view.state.doc)),
+        ],
+        {
+          needsRefresh: (update) =>
+            update.transactions.some((tr) => tr.effects.some((e) => e.is(problemsChanged))),
+        },
+      );
 
       const dark = this.$vuetify.theme.name === 'dark';
       const extensions = [
@@ -95,7 +117,49 @@ export default {
       return settings;
     },
   },
+  created() {
+    // Not reactive: the view is CodeMirror's own state
+    this.view = null;
+  },
+  watch: {
+    problems() {
+      if (this.view) {
+        this.view.dispatch({ effects: problemsChanged.of(null) });
+        forceLinting(this.view);
+      }
+    },
+    'editorStore.reveal'() {
+      this.revealPending();
+    },
+  },
   methods: {
+    onReady({ view }) {
+      this.view = view;
+      this.revealPending();
+    },
+    onDestroy() {
+      this.view = null;
+    },
+    // Once the tab is shown, as a hidden editor can't scroll
+    async revealPending() {
+      const request = this.editorStore.reveal;
+      if (!this.view || request?.path !== this.file.path) {
+        return;
+      }
+      this.editorStore.reveal = null;
+      await this.$nextTick();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const view = this.view;
+      if (!view) {
+        return;
+      }
+      const { from } = documentRange(view.state.doc, request.line, request.column);
+      view.dispatch({
+        selection: { anchor: from },
+        effects: EditorView.scrollIntoView(from, { y: 'center' }),
+      });
+      view.focus();
+    },
     parseDiagnostics(languageSupport, view, { message = 'Syntax error' } = {}) {
       const parser = languageSupport?.language?.parser;
       if (!parser) {

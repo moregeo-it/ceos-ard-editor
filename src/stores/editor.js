@@ -22,6 +22,8 @@ const getDefaults = () => ({
   active: null, // Currently active file
   // Files that use an open file, per path: {items, loading, failed, stale}
   usage: {},
+  // The place to go to in an open file, `{ path, line, column }`, until its source code editor did
+  reveal: null,
 });
 
 export const useEditorStore = defineStore('editor', {
@@ -34,7 +36,11 @@ export const useEditorStore = defineStore('editor', {
   },
 
   actions: {
-    async show(path, forceSourceCodeEditor = false) {
+    /**
+     * Open a file, or switch to it.
+     * @param {{line?: number, column?: number}} [position] go to this place (from 1) in the source code editor
+     */
+    async show(path, forceSourceCodeEditor = false, position = null) {
       if (typeof path !== 'string' || path.length === 0) {
         return;
       }
@@ -76,6 +82,9 @@ export const useEditorStore = defineStore('editor', {
         this.opened[index] = file;
       }
       this.active = file;
+      if (position?.line) {
+        this.reveal = { path, line: position.line, column: position.column ?? 1 };
+      }
       // Not awaited: the usage can take a while, the tab shows it once loaded
       this.loadUsage(path);
       if (this.original[path] === undefined) {
@@ -194,6 +203,9 @@ export const useEditorStore = defineStore('editor', {
         delete this.data[path];
         delete this.changed[path];
         delete this.usage[path];
+        if (this.reveal?.path === path) {
+          this.reveal = null;
+        }
       }
       if (this.active && this.active.path === path) {
         // Open the tab on the right, or the last one if there is none

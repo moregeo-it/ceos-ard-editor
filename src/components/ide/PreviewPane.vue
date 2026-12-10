@@ -31,10 +31,25 @@
           @update:multiple="setMultiple"
           @update:menu="handleMenuToggle"
         />
+        <v-btn
+          v-if="hasProblems"
+          :variant="showProblems ? 'flat' : 'tonal'"
+          :color="problemCounts.errors ? 'error' : 'warning'"
+          :prepend-icon="problemCounts.errors ? icons.error : icons.warning"
+          class="ml-2"
+          :title="problemsLabel"
+          :aria-label="problemsLabel"
+          :aria-pressed="showProblems"
+          :readonly="!canSwitchProblems"
+          @click="problemsOpen = !showProblems"
+        >
+          {{ problemCounts.errors + problemCounts.warnings }}
+        </v-btn>
         <v-menu v-if="downloads.length > 0" location="bottom end">
           <template #activator="{ props }">
             <v-btn
               v-bind="props"
+              variant="flat"
               color="primary"
               class="ml-2"
               :prepend-icon="icons.download"
@@ -56,6 +71,7 @@
       </template>
       <v-spacer v-else />
       <v-btn
+        variant="flat"
         color="primary"
         min-width="0"
         class="ml-2 px-2"
@@ -85,6 +101,33 @@
         </p>
       </div>
 
+      <div
+        v-else-if="showProblems"
+        class="fill-height overflow-y-auto d-flex flex-column ga-2 py-2"
+      >
+        <div class="d-flex align-center flex-0-0 pl-4 pr-2 problems-header">
+          <h2 class="text-subtitle-1">Problems</h2>
+          <v-spacer />
+          <v-btn
+            v-if="canSwitchProblems"
+            :icon="icons.close"
+            variant="text"
+            size="small"
+            title="Back to the preview"
+            aria-label="Back to the preview"
+            @click="problemsOpen = false"
+          />
+        </div>
+        <v-alert v-if="buildFailed" type="error" variant="tonal" class="mx-4 flex-0-0">
+          The preview could not be built because of the errors below.
+        </v-alert>
+        <ProblemsList
+          :problems="problemsStore.buildProblems"
+          class="flex-0-0 py-0"
+          @open="exitReadingMode"
+        />
+      </div>
+
       <v-alert v-else-if="!previewHtml" type="info" variant="tonal" class="ma-4">
         <template v-if="previewStore.mode === 'file'">{{ previewStore.message }}</template>
         <template v-else-if="!workspacesStore.isOwner"
@@ -98,7 +141,7 @@
       </v-alert>
 
       <!-- Preview Document -->
-      <div v-show="!isGenerating && previewHtml" class="fill-height">
+      <div v-show="!isGenerating && previewHtml && !showProblems" class="fill-height">
         <iframe
           ref="iframe"
           :key="previewGeneration"
@@ -117,9 +160,18 @@
 <script>
 import { useEditorStore } from '@/stores/editor';
 import { usePreviewStore } from '@/stores/preview';
+import { useProblemsStore } from '@/stores/problems';
 import previewService from '@/services/preview.service';
 import { useWorkspacesStore } from '@/stores/workspaces';
-import { mdiDownload, mdiFullscreen, mdiFullscreenExit, mdiInformationOutline } from '@mdi/js';
+import {
+  mdiAlertCircleOutline,
+  mdiAlertOutline,
+  mdiClose,
+  mdiDownload,
+  mdiFullscreen,
+  mdiFullscreenExit,
+  mdiInformationOutline,
+} from '@mdi/js';
 import { useCommentsStore } from '@/stores/comments';
 import { useFilesStore } from '@/stores/files';
 import { useNotificationsStore } from '@/stores/notifications';
@@ -137,6 +189,7 @@ import {
   showFile,
   syncCommentMarks,
 } from '@/utils/preview-html';
+import ProblemsList from './ProblemsList.vue';
 import SelectionSelect from '@/components/SelectionSelect.vue';
 import { useTypesStore } from '@/stores/types';
 import { workspaceSession } from '@/services/events';
@@ -151,6 +204,7 @@ const DOWNLOADS = Object.freeze({
 export default {
   name: 'PreviewPane',
   components: {
+    ProblemsList,
     SelectionSelect,
   },
   data() {
@@ -168,9 +222,14 @@ export default {
       multipleOn: false,
       // The item picked last since the menu opened, kept when switching back to one
       lastPicked: null,
+      // The problems instead of the preview, as switched with their button; null until switched
+      problemsOpen: null,
       icons: {
         download: mdiDownload,
+        error: mdiAlertCircleOutline,
         info: mdiInformationOutline,
+        warning: mdiAlertOutline,
+        close: mdiClose,
         readingMode: mdiFullscreen,
         exitReadingMode: mdiFullscreenExit,
       },
@@ -185,6 +244,40 @@ export default {
     },
     workspacesStore() {
       return useWorkspacesStore();
+    },
+    problemsStore() {
+      return useProblemsStore();
+    },
+    problemCounts() {
+      return this.problemsStore.buildCounts;
+    },
+    hasProblems() {
+      return this.problemsStore.buildProblems.length > 0;
+    },
+    problemsLabel() {
+      const { errors, warnings } = this.problemCounts;
+      const parts = [];
+      if (errors) {
+        parts.push(`${errors} ${errors === 1 ? 'error' : 'errors'}`);
+      }
+      if (warnings) {
+        parts.push(`${warnings} ${warnings === 1 ? 'warning' : 'warnings'}`);
+      }
+      return `Problems: ${parts.join(', ')}`;
+    },
+    buildFailed() {
+      return this.previewStore.mode === 'build' && this.problemsStore.buildFailed;
+    },
+    // Without a preview to switch to, a failed build only has its problems
+    canSwitchProblems() {
+      return !this.buildFailed || !!this.previewHtml;
+    },
+    // A failed build shows its problems until switched to the preview
+    showProblems() {
+      if (!this.hasProblems) {
+        return false;
+      }
+      return !this.canSwitchProblems || (this.problemsOpen ?? this.buildFailed);
     },
     workspaceId() {
       return this.currentWorkspace?.id;
@@ -277,6 +370,23 @@ export default {
     }
   },
   watch: {
+    // A new report shows the problems of a failed build, else the preview
+    'problemsStore.build'() {
+      this.problemsOpen = null;
+    },
+    // A hidden iframe reads as unscrolled and can't be scrolled, so before hiding and once shown again
+    async showProblems(shown) {
+      const win = this.$refs.iframe?.contentWindow;
+      if (shown) {
+        // While generating, the iframe is already hidden
+        if (win && this.previewHtml && !this.restoringScroll && !this.isGenerating) {
+          this.previewStore.setScrollPosition(win.scrollX, win.scrollY);
+        }
+        return;
+      }
+      await this.$nextTick();
+      this.$refs.iframe?.contentWindow?.scrollTo(...this.previewStore.scrollPosition);
+    },
     // Before the iframe is hidden and recreated
     isGenerating(generating) {
       if (generating) {
@@ -305,6 +415,9 @@ export default {
     },
     'previewStore.showRequest'(request) {
       if (request) {
+        if (this.canSwitchProblems) {
+          this.problemsOpen = false;
+        }
         this.showFile(request);
       }
     },
@@ -363,8 +476,8 @@ export default {
     // Read from the editor, as WebKit runs no listeners in the preview
     saveScrollPosition() {
       const win = this.$refs.iframe?.contentWindow;
-      // Until restored, a recreated iframe reads as unscrolled
-      if (win && this.previewHtml && !this.restoringScroll) {
+      // Until restored, a recreated iframe reads as unscrolled, as does one the problems hide
+      if (win && this.previewHtml && !this.restoringScroll && !this.showProblems) {
         this.previewStore.setScrollPosition(win.scrollX, win.scrollY);
       }
     },
@@ -529,6 +642,11 @@ export default {
 </script>
 
 <style scoped>
+/* The same height with and without its close button */
+.problems-header {
+  min-height: 40px;
+}
+
 /* Above the app bar and drawers, below menus and dialogs */
 .reading-mode {
   position: fixed;

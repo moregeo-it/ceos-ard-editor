@@ -59,6 +59,7 @@ import { useCommentsStore } from '@/stores/comments';
 import { useEditorStore } from '@/stores/editor';
 import { useNotificationsStore } from '@/stores/notifications';
 import { usePreviewStore } from '@/stores/preview';
+import { useProblemsStore } from '@/stores/problems';
 import { useRealtimeStore } from '@/stores/realtime';
 import { useWorkspacesStore } from '@/stores/workspaces';
 import { useTypesStore } from '@/stores/types';
@@ -167,6 +168,7 @@ export default {
     // Subscribe to live changes once the workspace has loaded. Everyone connects (the server
     // withholds a tab's own changes); read-only viewers get the owner's changes live.
     this.realtimeStore.connect(this.workspaceId);
+    this.loadProblems();
     // Must be called after the workspace has loaded, otherwise isArchived is always false.
     // Only offer reactivation to the owner.
     if (this.workspacesStore.isArchived && this.workspacesStore.isOwner) {
@@ -249,6 +251,16 @@ export default {
       } catch (error) {
         if (!this.unmounted) {
           this.notificationsStore.error(`The comments could not be loaded: ${error.message}`);
+        }
+      }
+    },
+
+    async loadProblems() {
+      try {
+        await useProblemsStore().load();
+      } catch (error) {
+        if (!this.unmounted) {
+          this.notificationsStore.error(`The problems could not be loaded: ${error.message}`);
         }
       }
     },

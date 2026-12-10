@@ -7,6 +7,7 @@ import { useEditorStore } from './editor';
 import { useFilesStore } from './files';
 import { useNotificationsStore } from './notifications';
 import { usePreviewStore } from './preview';
+import { useProblemsStore } from './problems';
 import { useProposalStore } from './proposal';
 import { useRealtimeStore } from './realtime';
 import { useShareStore } from './share';
@@ -349,6 +350,7 @@ export const useWorkspacesStore = defineStore('workspaces', {
       useEditorStore().reset();
       useFilesStore().reset();
       usePreviewStore().reset();
+      useProblemsStore().reset();
       useProposalStore().reset();
       return true;
     },
@@ -370,6 +372,7 @@ export const useWorkspacesStore = defineStore('workspaces', {
       useFilesStore().reset();
       useNotificationsStore().reset();
       usePreviewStore().reset();
+      useProblemsStore().reset();
       useProposalStore().reset();
       useShareStore().reset();
       this.resetCurrentWorkspace();

@@ -36,14 +36,19 @@
  *   `file.committed` only.
  * @property {Array<{path: string, status: string, source?: string}>} [changes]
  *   `file.committed` only: the changes included in the commit.
- * @property {'updated'|'merged'} [status] `workspace.synced` only: whether the workspace was
- *   fast-forwarded or merged with the changes from GitHub. Files may have changed at any depth.
+ * @property {'updated'|'merged'|'succeeded'|'failed'} [status] `workspace.synced`: whether the
+ *   workspace was fast-forwarded or merged with the changes from GitHub. Files may have changed at
+ *   any depth. `problems.updated`: the status of the new report.
  * @property {Array<'title'|'description'|'selection'|'status'>} [fields] `workspace.updated` only: the
  *   changed workspace fields; refetch the workspace.
  * @property {string[]} [selection] `preview.generated` only: the selection the owner built the
  *   preview for; fetch the current preview instead of building.
  * @property {string} [toolchain] `preview.preparing` only: the toolchain a preview or download waits
  *   for, e.g. `ceos-ard-cli-0.5.9`. Sent to every client, the waiting one included.
+ * @property {'build'} [check] `problems.updated` only: the check whose report changed; fetch the
+ *   problems. Sent to every client, the one that started the check included.
+ * @property {number} [errors] `problems.updated` only: the number of errors in the report.
+ * @property {number} [warnings] `problems.updated` only: the number of warnings in the report.
  * @property {number} [seq] Present iff the event was published by the server broker.
  * @property {string} [target_user_id] `collaborator.revoked` and `collaborator.updated` only.
  * @property {string} [mode] `collaborator.updated` only: this user's new access mode; refetch the workspace.
@@ -71,6 +76,7 @@ export const EVENTS = Object.freeze({
   WORKSPACE_UPDATED: 'workspace.updated',
   PREVIEW_GENERATED: 'preview.generated',
   PREVIEW_PREPARING: 'preview.preparing',
+  PROBLEMS_UPDATED: 'problems.updated',
   PROPOSAL_UPDATED: 'proposal.updated',
   // Only on the user's stream, see stores/realtime.js
   WORKSPACE_CREATED: 'workspace.created',
