@@ -144,6 +144,10 @@ export class MockApi {
     this.commits = [];
     this.proposal = null;
     this.threads = [];
+    // When the user last read each thread, by thread id
+    this.reads = {};
+    // GET /threads/unread
+    this.unread = [];
     this.shareModes = ['readonly', 'comment'];
     // Share link token -> preview, redeemed as if logged out
     this.sharePreviews = {};
@@ -297,6 +301,9 @@ export class MockApi {
       // GitHub only provides the folder names of the PFS
       return json(route, { options: PFS_TYPES.map(({ id }) => ({ id, title: id, path: null })) });
     }
+    if (path === '/threads/unread') {
+      return json(route, this.unread);
+    }
     if (path === '/workspaces') {
       if (method === 'POST') {
         const data = JSON.parse(request.postData());
@@ -445,6 +452,12 @@ export class MockApi {
     if (sub === '/commits') {
       return json(route, this.commits);
     }
+    if (sub === '/thread-reads') {
+      return json(
+        route,
+        Object.entries(this.reads).map(([thread_id, read_at]) => ({ thread_id, read_at })),
+      );
+    }
     if (sub === '/threads' || sub.startsWith('/threads/')) {
       return this.handleThreads(route, request, method, sub);
     }
@@ -471,6 +484,10 @@ export class MockApi {
     }
     const found = this.threads.find((t) => t.id === threadId);
     if (!found) return json(route, { detail: 'Thread not found' }, 404);
+    if (sub.endsWith('/read') && method === 'PUT') {
+      this.reads[threadId] = now;
+      return json(route, { thread_id: threadId, read_at: now });
+    }
     if (method !== 'GET') found.updated_at = now;
     if (!commentId && sub.endsWith('/comments')) {
       const id = `${threadId}-c${found.comments.length + 1}`;
@@ -482,6 +499,8 @@ export class MockApi {
         created_at: now,
         edited_at: null,
       });
+      // Replying marks the thread read
+      this.reads[threadId] = now;
       return json(route, found, 201);
     }
     if (!commentId) {

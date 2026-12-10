@@ -13,6 +13,7 @@ import { useShareStore } from './share';
 import { useTypesStore } from './types';
 
 import { EVENTS, on, startWorkspaceSession, workspaceSession } from '@/services/events';
+import commentService from '@/services/comment.service';
 import workspaceService from '@/services/workspace.service';
 
 // What the user's stream tells the list; other events on it, e.g. future notifications, aren't for the list
@@ -23,6 +24,13 @@ const LIST_CHANGES = new Set([
   EVENTS.WORKSPACE_ARCHIVED,
   EVENTS.COLLABORATOR_ADDED,
   EVENTS.COLLABORATOR_UPDATED,
+]);
+// What changes the unread counts on the cards
+const UNREAD_CHANGES = new Set([
+  EVENTS.THREAD_CREATED,
+  EVENTS.THREAD_UPDATED,
+  EVENTS.THREAD_DELETED,
+  EVENTS.THREAD_READ,
 ]);
 // Tasks of a queue run one at a time, so an older response can't undo a later change. Reset when
 // the user's stream stops, so nothing of a logged-out user is applied or blocks the queues.
@@ -45,6 +53,25 @@ const listQueue = createQueue();
 // Saves of the preview selection, which don't wait for the list
 const selectionQueue = createQueue();
 let queueGeneration = 0;
+// A reload of the unread counts waits in the list queue, so a burst of events shares it
+let unreadPending = false;
+
+/** The number of unread comment threads by workspace id. */
+const toUnreadThreads = (unread) =>
+  Object.fromEntries(unread.map((entry) => [entry.workspace_id, entry.unread_threads]));
+
+/** The user's workspaces, and the number of unread comment threads by workspace id. */
+async function fetchList() {
+  const [workspaces, unread] = await Promise.all([
+    workspaceService.fetchWorkspaces(),
+    // Only a hint on the cards, so the list shows without it
+    commentService.unreadCounts().catch((error) => {
+      console.error('Failed to load the unread comment threads:', error);
+      return [];
+    }),
+  ]);
+  return { workspaces, unreadThreads: toUnreadThreads(unread) };
+}
 
 function sameList(a, b) {
   return a.length === b.length && a.every((item, i) => item === b[i]);
@@ -59,6 +86,8 @@ export const useWorkspacesStore = defineStore('workspaces', {
     isLoading: false,
     // The last load of the list failed, so an empty list doesn't mean the user has no workspaces
     loadFailed: false,
+    // The number of unread comment threads by workspace id, for those with any
+    unreadThreads: {},
     // A single workspace being viewed/edited
     currentWorkspace: null,
     // How its branch compares with ceos-org/ceos-ard, from the owner's last sync
@@ -101,7 +130,9 @@ export const useWorkspacesStore = defineStore('workspaces', {
 
       try {
         await listQueue.add(async () => {
-          this.workspaces = await workspaceService.fetchWorkspaces();
+          const list = await fetchList();
+          this.workspaces = list.workspaces;
+          this.unreadThreads = list.unreadThreads;
         });
         this.loadFailed = false;
       } catch (error) {
@@ -181,7 +212,9 @@ export const useWorkspacesStore = defineStore('workspaces', {
       }
       try {
         await listQueue.add(async () => {
-          this.workspaces = await workspaceService.fetchWorkspaces();
+          const list = await fetchList();
+          this.workspaces = list.workspaces;
+          this.unreadThreads = list.unreadThreads;
         });
         // A failed refresh keeps the last list, so only a successful one changes the flag
         this.loadFailed = false;
@@ -192,6 +225,9 @@ export const useWorkspacesStore = defineStore('workspaces', {
 
     /** A change to the user's workspaces from their stream; the list refetches when it is shown. */
     applyListEvent(event) {
+      if (UNREAD_CHANGES.has(event.type)) {
+        return this.refreshUnread();
+      }
       if (!LIST_REMOVALS.has(event.type) && !LIST_CHANGES.has(event.type)) {
         return Promise.resolve();
       }
@@ -201,7 +237,30 @@ export const useWorkspacesStore = defineStore('workspaces', {
         .catch((error) => console.error('Error applying a change to the workspaces:', error));
     },
 
+    /** The unread counts reloaded while the list is shown; it reloads them anyway when shown again. */
+    refreshUnread() {
+      if (unreadPending || router.currentRoute.value.name !== 'workspaces') {
+        return Promise.resolve();
+      }
+      unreadPending = true;
+      const generation = queueGeneration;
+      return listQueue
+        .add(async () => {
+          // Events from now on may come after this response, so they queue another reload
+          unreadPending = false;
+          if (generation !== queueGeneration) {
+            return;
+          }
+          const unread = await commentService.unreadCounts();
+          if (generation === queueGeneration) {
+            this.unreadThreads = toUnreadThreads(unread);
+          }
+        })
+        .catch((error) => console.error('Error refreshing the unread comment threads:', error));
+    },
+
     resetQueues() {
+      unreadPending = false;
       queueGeneration++;
       listQueue.reset();
       selectionQueue.reset();

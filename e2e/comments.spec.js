@@ -834,6 +834,198 @@ test.describe('Comments search and filters', () => {
   });
 });
 
+test.describe('Unread comments', () => {
+  const unread = (page) => page.locator('.comment-thread--unread');
+  const marks = (api) => api.requests.filter((r) => r.method === 'PUT' && r.path.endsWith('/read'));
+
+  test('comments of others are unread until their thread was in view', async ({ page, api }) => {
+    api.threads = [
+      thread({ id: 't1', path: FILE, body: 'Is this right?', author: OTHER }),
+      thread({ id: 't2', path: '/README.md', body: 'My own' }),
+      thread({ id: 't3', path: '/README.md', body: 'Read before', author: OTHER }),
+    ];
+    api.reads = { t3: '2026-10-04T09:00:00Z' };
+    let socket;
+    await page.routeWebSocket(/^ws:\/\/localhost:8099\//, (ws) => (socket = ws));
+    await page.clock.install();
+    await openWorkspace(page);
+    await expect(page.getByRole('img', { name: '1 unread' })).toBeVisible();
+
+    // Not while the comments are hidden
+    await page.clock.runFor(2000);
+    expect(marks(api)).toHaveLength(0);
+
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    await expect(unread(page)).toHaveCount(1);
+    await expect(unread(page)).toContainText('Is this right?');
+    await page.clock.runFor(1500);
+    await expect.poll(() => api.reads.t1).toBeTruthy();
+    await expect(unread(page)).toHaveCount(0);
+    await expect(page.getByRole('img', { name: /unread$/ })).toHaveCount(0);
+    expect(marks(api)).toHaveLength(1);
+
+    // A reply of someone else while in view is read again
+    await expect.poll(() => socket).toBeTruthy();
+    const reply = {
+      id: 't1-c2',
+      author: OTHER,
+      body: 'Any news?',
+      deleted: false,
+      created_at: new Date(Date.now() + 60_000).toISOString(),
+      edited_at: null,
+    };
+    const [first] = api.threads;
+    socket.send(
+      JSON.stringify({
+        type: 'thread.updated',
+        ts: new Date().toISOString(),
+        actor_user_id: OTHER.user_id,
+        path: FILE,
+        thread: { ...first, comments: [...first.comments, reply], updated_at: reply.created_at },
+      }),
+    );
+    await expect(unread(page)).toContainText('Any news?');
+    await page.clock.runFor(1500);
+    await expect.poll(() => marks(api).length).toBe(2);
+  });
+
+  test('a thread read in another tab is read here, too', async ({ page, api }) => {
+    api.threads = [thread({ id: 't1', path: FILE, body: 'Is this right?', author: OTHER })];
+    let socket;
+    await page.routeWebSocket(/^ws:\/\/localhost:8099\/workspaces\//, (ws) => (socket = ws));
+    await openWorkspace(page);
+    await expect(page.getByRole('img', { name: '1 unread' })).toBeVisible();
+
+    await expect.poll(() => socket).toBeTruthy();
+    socket.send(
+      JSON.stringify({
+        type: 'thread.read',
+        ts: new Date().toISOString(),
+        actor_user_id: 'user-1',
+        target_user_id: 'user-1',
+        read: { thread_id: 't1', read_at: new Date(Date.now() + 60_000).toISOString() },
+      }),
+    );
+    await expect(page.getByRole('img', { name: /unread$/ })).toHaveCount(0);
+  });
+
+  test('a very tall thread is read once a part of it was in view', async ({ page, api }) => {
+    // Many times as tall as the pane, so it never shows 10 % of itself
+    const tall = Array.from({ length: 600 }, (_, i) => `Paragraph ${i + 1}`).join('\n\n');
+    // Own threads above it, so it starts out of view
+    const own = Array.from({ length: 5 }, (_, i) =>
+      thread({ id: `own-${i}`, path: '/README.md', body: `My own ${i}` }),
+    );
+    api.threads = [...own, thread({ id: 't2', path: FILE, body: tall, author: OTHER })];
+    await openWorkspace(page);
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    const target = threads(page).filter({ hasText: 'Paragraph 1' });
+    await expect(target).toHaveClass(/comment-thread--unread/);
+
+    // Scrolled into view bit by bit, so it never jumps from hidden to a large part shown
+    const list = threads(page).first().locator('xpath=..');
+    const shown = () =>
+      target.evaluate((element) => {
+        const list = element.parentElement.getBoundingClientRect();
+        return Math.max(0, list.bottom - element.getBoundingClientRect().top);
+      });
+    while ((await shown()) < 300) {
+      // Two frames, so the visibility of each step is reported
+      await list.evaluate(
+        (element) =>
+          new Promise((resolve) => {
+            element.scrollTop += 20;
+            requestAnimationFrame(() => requestAnimationFrame(resolve));
+          }),
+      );
+    }
+    await expect(target).not.toHaveClass(/comment-thread--unread/);
+    await expect.poll(() => api.reads.t2).toBeTruthy();
+  });
+
+  test('only open threads are unread', async ({ page, api }) => {
+    api.threads = [
+      thread({ id: 't1', path: FILE, body: 'Still open', author: OTHER }),
+      thread({
+        id: 't2',
+        path: '/README.md',
+        body: 'Done here',
+        author: OTHER,
+        status: 'resolved',
+      }),
+    ];
+    // Nothing is read in this test
+    await page.addInitScript(() => {
+      window.IntersectionObserver = class {
+        observe() {}
+        disconnect() {}
+      };
+    });
+    await openWorkspace(page);
+    await expect(page.getByRole('img', { name: '1 unread' })).toBeVisible();
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    await page.getByRole('button', { name: 'Show filters' }).click();
+    await filterChip(page, 'Include resolved +1').click();
+    await expect(threads(page)).toHaveCount(2);
+    await expect(unread(page)).toHaveCount(1);
+    await expect(unread(page)).toContainText('Still open');
+
+    // Reopened, its comments are unread again
+    await threads(page)
+      .filter({ hasText: 'Done here' })
+      .getByRole('button', { name: 'Reopen thread' })
+      .click();
+    await expect(unread(page)).toHaveCount(2);
+    await expect(page.getByRole('img', { name: '2 unread' })).toBeVisible();
+  });
+
+  test('a thread that failed to be marked read is not marked again', async ({ page, api }) => {
+    api.threads = [thread({ id: 't1', path: FILE, body: 'Is this right?', author: OTHER })];
+    let marks = 0;
+    await page.route('http://localhost:8099/workspaces/ws-1/threads/t1/read', (route) => {
+      if (route.request().method() !== 'PUT') {
+        return route.fallback();
+      }
+      marks += 1;
+      return route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        body: JSON.stringify({ detail: 'Database unavailable' }),
+      });
+    });
+    await page.clock.install();
+    await openWorkspace(page);
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    await page.clock.runFor(1500);
+    await expect.poll(() => marks).toBe(1);
+    await expect(unread(page)).toHaveCount(0);
+
+    await page.clock.runFor(5000);
+    expect(marks).toBe(1);
+  });
+
+  test('replying reads the thread', async ({ page, api }) => {
+    api.threads = [thread({ id: 't1', path: FILE, body: 'Is this right?', author: OTHER })];
+    // The comments are open, but the thread can't be read before the reply
+    await page.addInitScript(() => {
+      window.IntersectionObserver = class {
+        observe() {}
+        disconnect() {}
+      };
+    });
+    await openWorkspace(page);
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    await expect(unread(page)).toHaveCount(1);
+
+    await threads(page).getByPlaceholder('Reply…').fill('Yes.');
+    await threads(page).getByRole('button', { name: 'Reply' }).click();
+    await expect(threads(page)).toContainText('Yes.');
+    await expect(unread(page)).toHaveCount(0);
+    expect(marks(api)).toHaveLength(0);
+  });
+});
+
 test.describe('Comments in the preview', () => {
   // The file of the preview's Edit link
   const SECTION = '/requirements/general/unused.yaml';

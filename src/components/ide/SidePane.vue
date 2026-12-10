@@ -11,6 +11,12 @@
           inline
           :aria-label="`${openCount} open`"
         />
+        <span
+          v-if="unreadCount > 0"
+          class="side-pane-unread ml-1"
+          role="img"
+          :aria-label="`${unreadCount} unread`"
+        />
       </v-tab>
     </v-tabs>
     <div v-show="pane === 'files'" class="side-pane-content">
@@ -56,6 +62,9 @@ export default {
     openCount() {
       return this.commentsStore.openThreadCount;
     },
+    unreadCount() {
+      return this.commentsStore.unreadCount;
+    },
   },
 };
 </script>
@@ -68,6 +77,12 @@ export default {
 /* Both tabs fit into a narrow column */
 .side-pane-tab {
   min-width: 0 !important;
+}
+.side-pane-unread {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgb(var(--v-theme-info));
 }
 .side-pane-content {
   flex: 1 1 0;

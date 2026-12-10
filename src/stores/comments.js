@@ -22,6 +22,8 @@ const getDefaults = () => ({
   loaded: false,
   // The last load failed; shown while nothing was loaded
   loadFailed: false,
+  // When the user last read each thread, by thread id
+  reads: {},
   // Unsent replies by thread id, kept while their thread isn't shown
   drafts: {},
   filters: getDefaultFilters(),
@@ -133,6 +135,28 @@ export const useCommentsStore = defineStore('comments', {
             isWithin(thread.path, path),
         ).length;
     },
+
+    /** Whether the thread is open and someone else commented on it since the user last read it. */
+    isUnread() {
+      const { githubId, userId } = useAuthStore();
+      // By GitHub ID like the server, while it is known
+      const isOwn = (author) =>
+        githubId ? author?.github_id === githubId : author?.user_id === userId;
+      return (thread) => {
+        const read = this.reads[thread.id] ? Date.parse(this.reads[thread.id]) : 0;
+        return (
+          thread.status === 'open' &&
+          thread.comments.some(
+            (comment) =>
+              !comment.deleted && !isOwn(comment.author) && Date.parse(comment.created_at) > read,
+          )
+        );
+      };
+    },
+
+    unreadCount() {
+      return this.threads.filter(this.isUnread).length;
+    },
   },
 
   actions: {
@@ -147,9 +171,15 @@ export const useCommentsStore = defineStore('comments', {
       const since = revision;
       this.isLoading = true;
       try {
-        const threads = await commentService.listThreads(workspaceId);
+        const [threads, reads] = await Promise.all([
+          commentService.listThreads(workspaceId),
+          commentService.listReads(workspaceId),
+        ]);
         if (started === workspaceSession() && load === latestLoad) {
           this.threads = this.merge(threads, since);
+          for (const read of reads) {
+            this.noteRead(read.thread_id, read.read_at);
+          }
           this.loaded = true;
           this.loadFailed = false;
         }
@@ -275,9 +305,45 @@ export const useCommentsStore = defineStore('comments', {
     },
 
     async reply(thread, body) {
-      return this.apply(thread.id, (workspaceId) =>
+      const replied = await this.apply(thread.id, (workspaceId) =>
         commentService.addComment(workspaceId, thread.id, body),
       );
+      // The server marks the thread read for its author
+      if (replied) {
+        this.noteRead(replied.id, replied.updated_at);
+      }
+      return replied;
+    },
+
+    /** Mark a thread read, as the user has seen it. */
+    async markRead(thread) {
+      const workspaceId = getWorkspaceId();
+      if (!workspaceId || !this.isUnread(thread)) {
+        return;
+      }
+      const started = workspaceSession();
+      // Read up to the newest comment shown, right away so it isn't marked twice. Not the browser's
+      // clock, which can differ from the server's; the server's read time replaces it.
+      const newest = Math.max(...thread.comments.map((comment) => Date.parse(comment.created_at)));
+      const pending = new Date(newest).toISOString();
+      this.reads[thread.id] = pending;
+      try {
+        const read = await commentService.markRead(workspaceId, thread.id);
+        if (started === workspaceSession() && this.reads[thread.id] === pending) {
+          this.reads[thread.id] = read.read_at;
+        }
+      } catch (error) {
+        // Stays read here instead of retrying while in view; the next load asks the server again
+        console.error('Failed to mark the thread as read:', error);
+      }
+    },
+
+    /** Keep the later of two read times, as responses can arrive late. */
+    noteRead(threadId, readAt) {
+      const known = this.reads[threadId];
+      if (!known || Date.parse(readAt) > Date.parse(known)) {
+        this.reads[threadId] = readAt;
+      }
     },
 
     async editComment(thread, comment, body) {
@@ -325,6 +391,7 @@ export function registerCommentsEventListeners() {
   on(EVENTS.THREAD_CREATED, (event) => useCommentsStore().upsert(event.thread));
   on(EVENTS.THREAD_UPDATED, (event) => useCommentsStore().upsert(event.thread));
   on(EVENTS.THREAD_DELETED, (event) => useCommentsStore().remove(event.thread_id));
+  on(EVENTS.THREAD_READ, ({ read }) => useCommentsStore().noteRead(read.thread_id, read.read_at));
 
   on(EVENTS.FILE_RENAMED, (event) => {
     useCommentsStore().movePath(event.old_path ?? event.path, event.file?.path);

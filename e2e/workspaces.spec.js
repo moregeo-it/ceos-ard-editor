@@ -73,6 +73,22 @@ test.describe('Workspaces', () => {
     );
   });
 
+  test('cards count the unread comment threads', async ({ page, api }) => {
+    api.unread = [{ workspace_id: 'ws-1', unread_threads: 2 }];
+    await openWorkspaces(page);
+    const card = page.locator('.workspace-card').filter({ hasText: 'NRB review' });
+    await expect(card.locator('.v-chip').filter({ hasText: '2 unread' })).toBeVisible();
+
+    // Only a hint: the list shows without it
+    api.unread = null;
+    await page.route('http://localhost:8099/threads/unread', (route) =>
+      route.fulfill({ status: 500, headers: { 'Access-Control-Allow-Origin': '*' }, body: '{}' }),
+    );
+    await page.reload();
+    await expect(card).toBeVisible();
+    await expect(card).not.toContainText('unread');
+  });
+
   test('a workspace opens from the keyboard and by clicking its card', async ({ page, api }) => {
     await openWorkspaces(page);
     const id = api.workspaces[0].id;
@@ -432,6 +448,29 @@ test.describe('Live updates', () => {
     await expect(type).toHaveCount(0);
     await expect(page.locator('.workspace-card')).toHaveCount(1);
     await expect(page.locator('.workspace-card')).toContainText('NRB review');
+  });
+
+  test('comments and reads update the unread counts', async ({ page, api }) => {
+    api.unread = [{ workspace_id: 'ws-1', unread_threads: 1 }];
+    const stream = await userStream(page);
+    await openList(page, stream);
+    const card = page.locator('.workspace-card').filter({ hasText: 'NRB review' });
+    await expect(card).toContainText('1 unread');
+    const loads = () => api.requests.filter((r) => r.path === '/threads/unread').length;
+    const before = loads();
+
+    // A burst of events shares the reloads
+    api.unread = [{ workspace_id: 'ws-1', unread_threads: 3 }];
+    for (const type of ['thread.created', 'thread.updated', 'thread.updated']) {
+      stream.send({ type, workspace_id: 'ws-1' });
+    }
+    await expect(card).toContainText('3 unread');
+    expect(loads() - before).toBeLessThanOrEqual(2);
+
+    // Read in another tab
+    api.unread = [];
+    stream.send({ type: 'thread.read', workspace_id: 'ws-1', target_user_id: 'user-1' });
+    await expect(card).not.toContainText('unread');
   });
 
   test('a workspace renamed in another tab is updated', async ({ page, api }) => {
