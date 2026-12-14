@@ -1,4 +1,4 @@
-import { test, expect, thread } from './support/mock-api';
+import { anchor, test, expect, thread } from './support/mock-api';
 
 const FILE = '/glossary/accuracy.yaml';
 // As shown, without the leading slash
@@ -59,6 +59,29 @@ test.describe('Comments', () => {
     await expect(row(page, 'accuracy.yaml').locator('.comment-count')).toHaveText('1');
     await expect(row(page, 'glossary').locator('.comment-count')).toHaveCount(0);
   });
+
+  for (const [platform, userAgent, keys] of [
+    ['Windows', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Ctrl'],
+    ['macOS', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'Command'],
+  ]) {
+    test(`the comment dialog names the keys that send on ${platform}`, async ({ page }) => {
+      await page.addInitScript(
+        (userAgent) =>
+          Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => userAgent }),
+        userAgent,
+      );
+      await openWorkspace(page);
+      await row(page, 'glossary').click();
+      await page.getByRole('button', { name: 'Actions for accuracy.yaml', exact: true }).click();
+      await page.locator('.v-overlay--active .v-list-item').filter({ hasText: 'Comment' }).click();
+
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toContainText(`Markdown is supported. Press ${keys}+Enter to send.`);
+      await dialog.getByLabel('Comment', { exact: true }).fill('Sent with the keys');
+      await dialog.getByLabel('Comment', { exact: true }).press('ControlOrMeta+Enter');
+      await expect(threads(page)).toHaveCount(1);
+    });
+  }
 
   test('the file tree counts the threads of a deleted file', async ({ page, api }) => {
     api.status.set(FILE, 'deleted');
@@ -295,7 +318,7 @@ test.describe('Comments', () => {
     // The same version from before the file went: not applied
     send('thread.updated', {
       actor_user_id: OTHER.user_id,
-      thread: { ...missing, outdated: false },
+      thread: { ...missing, outdated: false, missing: null },
     });
     send('thread.created', {
       actor_user_id: OTHER.user_id,
@@ -305,7 +328,7 @@ test.describe('Comments', () => {
     await expect(threads(page).getByText('File missing')).toBeVisible();
 
     // Saving the file restores it
-    api.threads = [{ ...missing, outdated: false }];
+    api.threads = [{ ...missing, outdated: false, missing: null }];
     send('file.saved', {
       actor_user_id: 'user-1',
       file: { name: 'accuracy.yaml', path: FILE, is_directory: false, status: 'modified' },
@@ -463,7 +486,7 @@ test.describe('Comments', () => {
     const bar = page.getByRole('button', { name: /^Comments/ });
     await bar.click();
     await expect(page.locator('.v-overlay--active .v-list-item-title')).toHaveText([
-      'Add a comment',
+      'Add a comment to the file',
     ]);
     await page.keyboard.press('Escape');
 
@@ -472,7 +495,7 @@ test.describe('Comments', () => {
     await row(page, 'accuracy.yaml').click();
     await bar.click();
     await expect(page.locator('.v-overlay--active .v-list-item-title')).toHaveText([
-      'Add a comment',
+      'Add a comment to the file',
       'Show comments',
     ]);
   });
@@ -898,6 +921,126 @@ test.describe('Comments search and filters', () => {
     await expect(search(page)).toHaveValue('');
     await expect(threads(page)).toHaveCount(1);
     await expect(threads(page)).toContainText('On accuracy');
+  });
+
+  test('the search finds the quoted text', async ({ page, api }) => {
+    const REQUIREMENT = '/requirements/general/metadata-machine-readable.yaml';
+    api.threads = [
+      thread({
+        id: 't1',
+        path: REQUIREMENT,
+        body: 'Which?',
+        anchor: anchor('machine readable', 33),
+      }),
+      thread({ id: 't2', path: FILE, body: 'Other' }),
+    ];
+    await openWorkspace(page);
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    // Not in the path, which has machine-readable
+    await page.getByRole('textbox', { name: 'Search comments…' }).fill('machine readable');
+    await expect(threads(page)).toHaveCount(1);
+    await expect
+      .poll(() => page.evaluate(() => CSS.highlights.get('comments-search')?.size))
+      .toBe(1);
+  });
+});
+
+test.describe('Threads on text in the comments', () => {
+  const REQUIREMENT = '/requirements/general/metadata-machine-readable.yaml';
+  const TEXT =
+    'title: Metadata Machine Readability\ndescription: Metadata shall be machine readable.\n';
+  const on = (quote) => anchor(quote, TEXT.indexOf(quote));
+  const newer = (minutes) => `2026-10-03T09:${String(minutes).padStart(2, '0')}:00Z`;
+
+  test('threads are listed by file, then by the place of their text', async ({ page, api }) => {
+    api.threads = [
+      thread({
+        id: 't1',
+        path: REQUIREMENT,
+        body: 'Gone',
+        anchor: on('in XML'),
+        created_at: newer(5),
+      }),
+      thread({
+        id: 't2',
+        path: REQUIREMENT,
+        body: 'Second',
+        anchor: on('machine readable'),
+        created_at: newer(4),
+      }),
+      thread({
+        id: 't3',
+        path: REQUIREMENT,
+        body: 'First',
+        anchor: on('Machine'),
+        created_at: newer(1),
+      }),
+      thread({ id: 't4', path: REQUIREMENT, body: 'Whole file', created_at: newer(2) }),
+      thread({ id: 't5', path: '/README.md', body: 'Readme', created_at: newer(3) }),
+    ];
+    await openWorkspace(page);
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    await expect(threads(page).locator('.comment-body')).toHaveText([
+      'Readme',
+      'Whole file',
+      'First',
+      'Second',
+      'Gone',
+    ]);
+  });
+
+  test('a click on a thread shows its text, but not on its controls', async ({ page, api }) => {
+    api.threads = [
+      thread({ path: REQUIREMENT, body: 'Which format?', anchor: on('machine readable') }),
+    ];
+    await openWorkspace(page);
+    await page.getByRole('tab', { name: /Comments/ }).click();
+
+    await threads(page).getByPlaceholder('Reply…').click();
+    await expect(page.locator('.editor-tabs .v-tab')).toHaveCount(0);
+
+    await threads(page).locator('.comment-body').click();
+    await expect(page.locator('.cm-comment-mark-focused')).toHaveText('machine readable');
+    await expect(threads(page)).toHaveClass(/comment-thread--focused/);
+  });
+
+  test('long quotes show their beginning and end', async ({ page, api }) => {
+    const words = Array.from({ length: 60 }, (_, i) => `word${i}`).join(' ');
+    api.files.set(REQUIREMENT, { content: `description: ${words}\n` });
+    api.threads = [thread({ path: REQUIREMENT, body: 'Long', anchor: anchor(words, 13) })];
+    await openWorkspace(page);
+    await page.getByRole('tab', { name: /Comments/ }).click();
+
+    const quote = threads(page).locator('.comment-quote');
+    await expect(quote).toContainText(/^word0 .* \[…\] .* word59$/);
+    await expect(quote).not.toContainText('word30 ');
+    await threads(page).getByRole('button', { name: 'Show all' }).click();
+    await expect(quote).toHaveText(words);
+    await threads(page).getByRole('button', { name: 'Show less' }).click();
+    await expect(quote).toContainText('[…]');
+  });
+
+  test('the comments of a file follow the file open in the editor', async ({ page, api }) => {
+    api.threads = [
+      thread({ id: 't1', path: FILE, body: 'On accuracy' }),
+      thread({ id: 't2', path: '/README.md', body: 'On the readme' }),
+    ];
+    await openWorkspace(page);
+    await row(page, 'glossary').click();
+    await row(page, 'accuracy.yaml').locator('.comment-count').click();
+    await expect(page.locator('.comments-filter')).toHaveText([SHOWN]);
+
+    await page.getByRole('tab', { name: 'Files' }).click();
+    await row(page, 'README.md').click();
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    await expect(page.locator('.comments-filter')).toHaveText(['README.md']);
+    await expect(threads(page)).toHaveText([/On the readme/]);
+
+    // Changed by hand, the filter stays
+    await page.getByRole('button', { name: 'Remove the filter README.md' }).click();
+    await page.locator('.editor-tabs .v-tab').filter({ hasText: 'accuracy.yaml' }).click();
+    await expect(page.locator('.comments-filter')).toHaveCount(0);
+    await expect(threads(page)).toHaveCount(2);
   });
 });
 

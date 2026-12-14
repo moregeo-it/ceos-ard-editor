@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia';
 
 import { useAuthStore } from './auth';
+import { useEditorStore } from './editor';
+import { useFilesStore } from './files';
 import { useWorkspacesStore } from './workspaces';
 
 import { EVENTS, on, workspaceSession } from '@/services/events';
@@ -30,14 +32,17 @@ const getDefaults = () => ({
   // The side pane shows the files or the comments; `paths` limits the comments to files or folders
   pane: 'files',
   paths: [],
-  // The thread last picked from its text, which the pane scrolls to and the editors emphasise
-  focusedThreadId: null,
+  // `paths` is the file open in the editor and follows it, until the filters are changed in the pane
+  followsEditor: false,
+  // The threads last picked from their text, which the pane scrolls to and the editors emphasise
+  focusedThreadIds: [],
 });
 
 const getWorkspaceId = () => useWorkspacesStore().currentWorkspace?.id;
 
 // Reloads and live updates overlap, and responses can arrive late: keep what changed meanwhile.
 let latestLoad = 0;
+const latestPathLoads = new Map(); // path -> number of its latest reload
 let revision = 0;
 const changedAt = new Map(); // thread id -> revision of its last local change
 const deleted = new Set();
@@ -60,10 +65,11 @@ export function isOwnAuthor(author) {
 export const isMine = (thread) =>
   isOwnAuthor(thread.created_by) || thread.comments.some((comment) => isOwnAuthor(comment.author));
 
-/** Whether the path, an author, a comment as shown or a link URL contains `query` (normalized). */
+/** Whether the path, the quote, an author, a comment as shown or a link URL contains `query` (normalized). */
 const matchesQuery = (thread, query) =>
   [
     thread.path,
+    thread.anchor?.quote,
     // Deleted comments still show their author
     ...thread.comments.flatMap((comment) => [
       comment.author.username,
@@ -92,6 +98,17 @@ export const isMarked = (thread, path) =>
 const newestFirst = (a, b) =>
   a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0;
 
+// Within a file: threads on the whole file, then those on text by where it is, then text not found
+const placeRank = (thread) => (!thread.anchor ? 0 : thread.anchor.position ? 1 : 2);
+const placeOf = ({ anchor }) => anchor?.position?.from ?? anchor?.lines.start ?? 0;
+
+/** By file, then by place in the file as above, then newest first. */
+const byPlace = (a, b) =>
+  a.path.localeCompare(b.path) ||
+  placeRank(a) - placeRank(b) ||
+  placeOf(a) - placeOf(b) ||
+  newestFirst(a, b);
+
 export const useCommentsStore = defineStore('comments', {
   state: () => getDefaults(),
 
@@ -108,9 +125,9 @@ export const useCommentsStore = defineStore('comments', {
       );
     },
 
-    /** The threads the comments pane shows. */
+    /** The threads the comments pane shows, in the order of the text they are on. */
     shownThreads() {
-      return this.matching(null);
+      return this.matching(null).sort(byPlace);
     },
 
     /** The number of filter groups that differ from their default, not counting the search. */
@@ -188,11 +205,18 @@ export const useCommentsStore = defineStore('comments', {
         return;
       }
       const started = workspaceSession();
-      // A full load started meanwhile brings this file's threads too
+      // A full load started meanwhile brings this file's threads too, a later reload newer ones
       const load = latestLoad;
+      const pathLoad = (latestPathLoads.get(path) ?? 0) + 1;
+      latestPathLoads.set(path, pathLoad);
       const since = revision;
       const threads = await commentService.listThreads(workspaceId, { path });
-      if (started !== workspaceSession() || load !== latestLoad || !this.loaded) {
+      if (
+        started !== workspaceSession() ||
+        load !== latestLoad ||
+        pathLoad !== latestPathLoads.get(path) ||
+        !this.loaded
+      ) {
         return;
       }
       const others = this.threads.filter((thread) => thread.path !== path);
@@ -232,19 +256,37 @@ export const useCommentsStore = defineStore('comments', {
       this.pane = 'files';
     },
 
-    /** Show a thread in the comments of its file, e.g. after clicking its text in an editor. */
-    focusThread(thread) {
-      this.showComments(thread.path);
-      this.focusedThreadId = thread.id;
+    /** Show threads on one place in the comments of their file, e.g. after clicking their text. */
+    focusThreads(threads) {
+      this.showComments(threads[0].path);
+      this.focusedThreadIds = threads.map((thread) => thread.id);
     },
 
-    /** Switch the side pane to the comments, of one file or folder, or of the whole workspace. */
+    /**
+     * Switch the side pane to the comments, of one file or folder, or of the whole workspace. Those
+     * of a file follow the file open in the editor.
+     */
     showComments(path = null) {
       // All open comments there, also when other filters were set
       this.filters = getDefaultFilters();
       this.pane = 'comments';
       this.paths = path ? [path] : [];
-      this.focusedThreadId = null;
+      this.followsEditor = Boolean(path) && !useFilesStore().all[path]?.is_directory;
+      this.focusedThreadIds = [];
+    },
+
+    /** Show the comments of the file open in the editor, if they follow it. */
+    followEditor(path) {
+      if (this.followsEditor && path && this.paths[0] !== path) {
+        this.paths = [path];
+        this.focusedThreadIds = [];
+      }
+    },
+
+    /** Set the files and folders to show the comments of, as the user picked them. */
+    setPaths(paths) {
+      this.paths = paths;
+      this.followsEditor = false;
     },
 
     /** Add a thread, or replace it with a newer version. */
@@ -275,6 +317,7 @@ export const useCommentsStore = defineStore('comments', {
       if (!oldPath || !newPath) {
         return;
       }
+      // Only the path changes, so the paths may still follow the editor
       this.paths = this.paths.map((path) =>
         isWithin(path, oldPath) ? newPath + path.slice(oldPath.length) : path,
       );
@@ -282,7 +325,7 @@ export const useCommentsStore = defineStore('comments', {
 
     /** Reset the filters to their defaults, keeping the search. */
     clearFilters() {
-      this.paths = [];
+      this.setPaths([]);
       this.filters = { ...getDefaultFilters(), query: this.filters.query };
     },
 
@@ -336,6 +379,7 @@ export const useCommentsStore = defineStore('comments', {
 
     reset() {
       latestLoad++;
+      latestPathLoads.clear();
       changedAt.clear();
       deleted.clear();
       Object.assign(this, getDefaults());
@@ -381,8 +425,12 @@ export function registerCommentsEventListeners() {
   }
 
   // Saving a deleted file restores it, and saving moves the text that threads are on. Also this
-  // tab's own saves, as the server finds the text again
+  // tab's own saves, as the server finds the text again. Not while this tab keeps unsaved edits of
+  // a save elsewhere: they are on the text before it, which the positions it has are for.
   on(EVENTS.FILE_SAVED, (event) => {
+    if (event.source === 'remote' && useEditorStore().changed[event.path]) {
+      return;
+    }
     const comments = useCommentsStore();
     const onFile = comments.threads.filter((thread) => thread.path === event.path);
     if (onFile.some((thread) => thread.outdated && !thread.anchor)) {

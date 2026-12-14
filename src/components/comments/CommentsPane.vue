@@ -223,6 +223,7 @@
 import CommentThread from './CommentThread.vue';
 import FilePath from '@/components/FilePath.vue';
 import { isMine, isWithin, useCommentsStore } from '@/stores/comments';
+import { useEditorStore } from '@/stores/editor';
 import { useFilesStore } from '@/stores/files';
 import { COMMENTS_VISIBILITY_NOTE, canCommentOn, openCommentDialog } from '@/utils/comments';
 import { clearHighlight, highlightMatches } from '@/utils/highlight';
@@ -247,7 +248,7 @@ const PARTICIPATION = [
 ];
 
 // The search matches are highlighted in these parts of the threads
-const SEARCHED = '.comment-thread-file, .comment-meta, .comment-body';
+const SEARCHED = '.comment-thread-file, .comment-quote-text, .comment-meta, .comment-body';
 const HIGHLIGHT = 'comments-search';
 
 export default {
@@ -377,6 +378,9 @@ export default {
     threads() {
       return this.commentsStore.shownThreads;
     },
+    activeFile() {
+      return useEditorStore().active?.path ?? null;
+    },
     // The files with threads and the selected ones, in their folders, folders first
     pathTree() {
       const root = { children: new Map() };
@@ -442,6 +446,19 @@ export default {
     'filters.query'() {
       this.scheduleHighlight();
     },
+    activeFile(path) {
+      this.commentsStore.followEditor(path);
+    },
+    // Scroll to the first of the threads picked from their text
+    'commentsStore.focusedThreadIds'(ids) {
+      if (ids.length > 0) {
+        this.$nextTick(() =>
+          this.$refs.list
+            .querySelector('.comment-thread--focused')
+            ?.scrollIntoView({ block: 'nearest' }),
+        );
+      }
+    },
   },
 
   mounted() {
@@ -465,14 +482,16 @@ export default {
     // A checked file or folder replaces the checked ones it contains or lies in
     selectPaths(paths) {
       const added = paths.filter((path) => !this.commentsStore.paths.includes(path));
-      this.commentsStore.paths = paths.filter(
-        (path) =>
-          added.includes(path) ||
-          !added.some((other) => isWithin(path, other) || isWithin(other, path)),
+      this.commentsStore.setPaths(
+        paths.filter(
+          (path) =>
+            added.includes(path) ||
+            !added.some((other) => isWithin(path, other) || isWithin(other, path)),
+        ),
       );
     },
     removePath(path) {
-      this.commentsStore.paths = this.commentsStore.paths.filter((other) => other !== path);
+      this.commentsStore.setPaths(this.commentsStore.paths.filter((other) => other !== path));
     },
     pathIcon(item, isOpen) {
       if (!item.children && !this.isFolder(item.value)) {

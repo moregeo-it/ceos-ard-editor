@@ -18,7 +18,7 @@ const commentButton = (page) => page.locator('.cm-comment-button');
 const field = (page, pointer) => page.locator(`[data-comment-field="${pointer}"]`);
 const selectionButton = (page) => page.locator('.comment-field-selection-button');
 const fieldButton = (page, pointer) =>
-  field(page, pointer).getByRole('button', { name: 'Comment on the field' });
+  field(page, pointer).getByRole('button', { name: 'Add a comment to the field' });
 
 async function openWorkspace(page) {
   await page.goto('/workspaces/ws-1');
@@ -69,9 +69,53 @@ async function sendComment(page, text) {
   await dialog.getByRole('button', { name: 'Comment', exact: true }).click();
 }
 
-const createdSelection = (api) =>
-  JSON.parse(api.requests.findLast((r) => r.method === 'POST' && r.path.endsWith('/threads')).body)
-    .selection;
+/** The start and end of the selection in a field, or of its cursor. */
+const fieldSelection = (locator) =>
+  locator.evaluate((input) => [input.selectionStart, input.selectionEnd]);
+
+const domSelection = (page) => page.evaluate(() => document.getSelection().toString());
+
+/** The middle of the first occurrence of `text` in the source code editor, on the screen. */
+async function textBox(page, text) {
+  await expect(page.locator('.cm-content')).toContainText(text);
+  return page.evaluate((text) => {
+    const walker = document.createTreeWalker(
+      document.querySelector('.cm-content'),
+      NodeFilter.SHOW_TEXT,
+    );
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const index = node.textContent.indexOf(text);
+      if (index !== -1) {
+        const range = document.createRange();
+        range.setStart(node, index);
+        range.setEnd(node, index + text.length);
+        const { left, right, top, bottom } = range.getBoundingClientRect();
+        return { left, right, y: (top + bottom) / 2 };
+      }
+    }
+    throw new Error(`Not in the editor: ${text}`);
+  }, text);
+}
+
+// A long file, with the text of a thread far down
+const LONG_TEXT = `${Array.from({ length: 150 }, (_, i) => `Line ${i + 1}`).join('\n')}\nThe commented text\n`;
+
+/** Delay the saves of files, as a slow connection does. */
+const slowSaves = (page) =>
+  page.route('**/files/**', async (route) => {
+    if (route.request().method() === 'PUT') {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    await route.fallback();
+  });
+
+/** The selection of the last thread started, once its request arrived. */
+async function createdSelection(api) {
+  const created = () =>
+    api.requests.findLast((r) => r.method === 'POST' && r.path.endsWith('/threads'));
+  await expect.poll(created).toBeTruthy();
+  return JSON.parse(created().body).selection;
+}
 
 test.describe('Comments on selected text', () => {
   test('comment on text selected in the source code editor', async ({ page, api }) => {
@@ -86,7 +130,7 @@ test.describe('Comments on selected text', () => {
     await sendComment(page, 'Which readme?');
 
     const from = '# CEOS-ARD 😀 with a '.length;
-    expect(createdSelection(api)).toEqual({
+    expect(await createdSelection(api)).toEqual({
       view: 'source',
       from,
       to: from + 11,
@@ -101,23 +145,19 @@ test.describe('Comments on selected text', () => {
     await expect(page.locator('.comments-filter')).toContainText('README.md');
   });
 
-  test('the shortcut and the toolbar comment on the selection', async ({ page, api }) => {
+  test('the toolbar comments on the selection', async ({ page, api }) => {
     await openWorkspace(page);
     await openRequirement(page);
 
     await selectInEditor(page, 'machine readable');
-    await page.keyboard.press('ControlOrMeta+Alt+m');
-    await expect(page.locator('.comment-quote')).toHaveText('machine readable');
-    await page.getByRole('button', { name: 'Cancel' }).click();
-
     await page.getByRole('button', { name: /^Comments/ }).click();
     await page
       .locator('.v-overlay--active .v-list-item')
-      .filter({ hasText: 'Comment on the selection' })
+      .filter({ hasText: 'Add a comment to the selected text' })
       .click();
     await sendComment(page, 'In which format?');
     const from = REQUIREMENT_TEXT.indexOf('machine readable');
-    expect(createdSelection(api)).toMatchObject({ view: 'source', from, to: from + 16 });
+    expect(await createdSelection(api)).toMatchObject({ view: 'source', from, to: from + 16 });
   });
 
   test('clicking marked text shows its thread', async ({ page, api }) => {
@@ -144,7 +184,7 @@ test.describe('Comments on selected text', () => {
     await expect(page.locator('.cm-comment-mark-focused')).toHaveText('machine readable');
   });
 
-  test('clicking the quote of a thread selects its text', async ({ page, api }) => {
+  test('clicking the quote of a thread shows its text', async ({ page, api }) => {
     const from = REQUIREMENT_TEXT.indexOf('machine readable');
     api.threads = [
       thread({
@@ -160,9 +200,11 @@ test.describe('Comments on selected text', () => {
     await expect(page.locator('.editor-tabs .v-tab--selected')).toContainText(
       'metadata-machine-readable.yaml',
     );
-    await expect
-      .poll(() => page.evaluate(() => document.getSelection().toString()))
-      .toBe('machine readable');
+    // Marked, with the cursor at its start: selecting it would highlight other matches
+    await expect(page.locator('.cm-comment-mark-focused')).toHaveText('machine readable');
+    await expect(page.locator('.cm-content')).toBeFocused();
+    expect(await domSelection(page)).toBe('');
+    await expect(commentButton(page)).toHaveCount(0);
   });
 
   test('unsaved changes must be saved before commenting on text', async ({ page, api }) => {
@@ -177,7 +219,6 @@ test.describe('Comments on selected text', () => {
     await expect(commentButton(page)).toHaveText('Save your changes to comment on selected text');
     // Playwright doesn't click what is aria-disabled
     await commentButton(page).dispatchEvent('click');
-    await page.keyboard.press('ControlOrMeta+Alt+m');
     await expect(page.getByLabel('Comment', { exact: true })).toHaveCount(0);
     expect(api.requests.filter((r) => r.method === 'POST' && r.path.endsWith('/threads'))).toEqual(
       [],
@@ -289,16 +330,170 @@ test.describe('Comments on selected text', () => {
     await expect(threads(page).getByText('File missing')).toHaveCount(0);
   });
 
-  test('tells when the file changed since the text was selected', async ({ page, api }) => {
-    api.selectionConflict =
-      'The file has changed since it was loaded. Reload it and select the text again.';
+  test('the comment button appears once the selection is finished', async ({ page }) => {
     await openWorkspace(page);
     await openRequirement(page);
+
+    // With the mouse
+    const box = await textBox(page, 'machine readable');
+    await page.mouse.move(box.left + 1, box.y);
+    await page.mouse.down();
+    await page.mouse.move(box.right - 1, box.y, { steps: 5 });
+    await expect.poll(() => domSelection(page)).not.toBe('');
+    await expect(commentButton(page)).toHaveCount(0);
+    await page.mouse.up();
+    await expect(commentButton(page)).toBeVisible();
+
+    // With Shift and the arrow keys
+    await page.mouse.click(box.left + 1, box.y);
+    await expect(commentButton(page)).toHaveCount(0);
+    await page.keyboard.down('Shift');
+    for (let i = 0; i < 7; i++) {
+      await page.keyboard.press('ArrowRight');
+    }
+    await expect.poll(() => domSelection(page)).toBe('machine');
+    await expect(commentButton(page)).toHaveCount(0);
+    await page.keyboard.up('Shift');
+    await expect(commentButton(page)).toBeVisible();
+  });
+
+  test('the comment button stays in view for long selections', async ({ page, api }) => {
+    api.files.set(README, { content: LONG_TEXT });
+    await openWorkspace(page);
+    await openFile(page, 'README.md');
+
+    // The end where the cursor is lies out of view, the other end is in view
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('ControlOrMeta+Home');
+    await page.keyboard.press('ControlOrMeta+a');
+    await expect(commentButton(page)).toBeInViewport();
+
+    // Neither end is in view
+    await page.locator('.cm-scroller').evaluate((scroller) => (scroller.scrollTop = 1500));
+    await expect(commentButton(page)).toBeInViewport();
+  });
+
+  test('clicking text of several threads shows all of them', async ({ page, api }) => {
+    const from = REQUIREMENT_TEXT.indexOf('machine readable');
+    api.threads = [
+      thread({
+        id: 't1',
+        path: REQUIREMENT,
+        body: 'First',
+        anchor: anchor('machine readable', from),
+      }),
+      thread({ id: 't2', path: REQUIREMENT, body: 'Second', anchor: anchor('machine', from) }),
+      thread({ id: 't3', path: REQUIREMENT, body: 'Elsewhere', anchor: anchor('Metadata', 7) }),
+    ];
+    await openWorkspace(page);
+    await openRequirement(page);
+
+    const box = await textBox(page, 'mach');
+    await page.mouse.click((box.left + box.right) / 2, box.y);
+    await expect(page.locator('.comment-thread--focused')).toHaveCount(2);
+    await expect(page.locator('.comment-thread--focused')).toContainText(['First', 'Second']);
+  });
+
+  test('marks stay while typing during a save', async ({ page, api }) => {
+    const from = REQUIREMENT_TEXT.indexOf('machine readable');
+    api.threads = [
+      thread({ path: REQUIREMENT, body: 'Which?', anchor: anchor('machine readable', from) }),
+    ];
+    await slowSaves(page);
+    await openWorkspace(page);
+    await openRequirement(page);
+    await expect(marks(page)).toHaveText('machine readable');
+
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('ControlOrMeta+Home');
+    await page.keyboard.type('# Saved\n');
+    // Saved, and the threads of the file reloaded with the positions in the saved text
+    const reloaded = page.waitForResponse((response) => response.url().includes('path='));
+    await page.keyboard.press('ControlOrMeta+s');
+    await page.keyboard.type('# Typed while saving\n');
+    await reloaded;
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+    await expect(page.locator('.editor-tabs .v-tab--selected')).toContainText('*');
+    await expect(marks(page)).toHaveText('machine readable');
+  });
+
+  test('a save elsewhere keeps the marks of unsaved edits here', async ({ page, api }) => {
+    let socket;
+    await page.routeWebSocket(/^ws:\/\/localhost:8099\//, (ws) => (socket = ws));
+    const from = REQUIREMENT_TEXT.indexOf('machine readable');
+    api.threads = [
+      thread({ path: REQUIREMENT, body: 'Which?', anchor: anchor('machine readable', from) }),
+    ];
+    await openWorkspace(page);
+    await openRequirement(page);
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('ControlOrMeta+Home');
+    await page.keyboard.type('# Unsaved\n');
+
+    // Saved in another tab with other lines before the text
+    api.files.set(REQUIREMENT, { content: `# Saved elsewhere\n# Two lines\n${REQUIREMENT_TEXT}` });
+    await expect.poll(() => socket).toBeTruthy();
+    socket.send(
+      JSON.stringify({
+        type: 'file.saved',
+        ts: new Date().toISOString(),
+        actor_user_id: 'user-2',
+        path: REQUIREMENT,
+        file: api.item(REQUIREMENT, false),
+      }),
+    );
+    await expect(page.getByText('was saved elsewhere')).toBeVisible();
+    await expect(marks(page)).toHaveText('machine readable');
+  });
+
+  test('shows the text of a thread in a form that is not shown', async ({ page, api }) => {
+    api.threads = [
+      thread({
+        path: GLOSSARY,
+        body: 'Which agreement?',
+        anchor: anchor('agreement', 30, { view: 'form', field: '/description' }),
+      }),
+    ];
+    await openWorkspace(page);
+    await openFile(page, 'glossary', 'accuracy.yaml');
+    await expect(page.getByLabel('Description', { exact: true })).toBeVisible();
+    await openFile(page, 'README.md');
+
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    await threads(page).locator('.comment-quote').click();
+    const description = page.getByLabel('Description', { exact: true });
+    await expect(description).toBeFocused();
+    const start = 'Closeness of '.length;
+    expect(await fieldSelection(description)).toEqual([start, start]);
+  });
+
+  test('offers to reload a file that changed since the text was selected', async ({
+    page,
+    api,
+  }) => {
+    api.selectionConflict = 'The file changed since it was loaded.';
+    await openWorkspace(page);
+    await openRequirement(page);
+    api.files.set(REQUIREMENT, { content: `# Changed elsewhere\n${REQUIREMENT_TEXT}` });
 
     await selectInEditor(page, 'machine readable');
     await commentButton(page).click();
     await sendComment(page, 'Which format?');
-    await expect(page.getByText(api.selectionConflict ?? 'The file has changed')).toBeVisible();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText('The file changed since it was loaded.')).toBeVisible();
+
+    await dialog.getByRole('button', { name: 'Reload file' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('.cm-content')).toContainText('Changed elsewhere');
+
+    // The comment is kept for the text selected again
+    await selectInEditor(page, 'machine readable');
+    await commentButton(page).click();
+    await expect(page.getByLabel('Comment', { exact: true })).toHaveValue('Which format?');
+    await page.getByRole('dialog').getByRole('button', { name: 'Comment', exact: true }).click();
+    await expect(threads(page)).toHaveCount(1);
   });
 });
 
@@ -324,7 +519,7 @@ test.describe('Comments on text in forms', () => {
     await expect(page.locator('.comment-quote')).toHaveText('agreement');
     await sendComment(page, 'Which agreement?');
 
-    expect(createdSelection(api)).toEqual({
+    expect(await createdSelection(api)).toEqual({
       view: 'form',
       field: '/description',
       text: 'agreement',
@@ -345,7 +540,7 @@ test.describe('Comments on text in forms', () => {
     await expect(page.locator('.comment-quote')).toHaveText('Closeness of agreement.');
     await sendComment(page, 'Too vague');
 
-    expect(createdSelection(api)).toEqual({
+    expect(await createdSelection(api)).toEqual({
       view: 'form',
       field: '/description',
       text: 'Closeness of agreement.',
@@ -430,7 +625,7 @@ test.describe('Comments on text in forms', () => {
     await expect(page.locator('.read-only-note')).toHaveCount(0);
   });
 
-  test('the marker of a field shows its thread and selects its text', async ({ page, api }) => {
+  test('the marker of a field shows its thread and its text', async ({ page, api }) => {
     api.threads = [
       thread({ path: README, body: 'On the readme' }),
       thread({
@@ -450,16 +645,15 @@ test.describe('Comments on text in forms', () => {
     await expect(threads(page)).toHaveClass(/comment-thread--focused/);
     await expect(marker).toHaveClass(/v-btn--variant-flat/);
 
+    // The cursor at the start of the text, which isn't selected
     const description = page.getByLabel('Description', { exact: true });
     await expect(description).toBeFocused();
-    expect(
-      await description.evaluate((input) =>
-        input.value.slice(input.selectionStart, input.selectionEnd),
-      ),
-    ).toBe('agreement');
+    const start = 'Closeness of '.length;
+    expect(await fieldSelection(description)).toEqual([start, start]);
+    await expect(selectionButton(page)).toHaveCount(0);
   });
 
-  test('the quote selects the text in its field', async ({ page, api }) => {
+  test('the quote shows the text in its field', async ({ page, api }) => {
     api.threads = [
       thread({
         path: GLOSSARY,
@@ -473,14 +667,11 @@ test.describe('Comments on text in forms', () => {
 
     const description = page.getByLabel('Description', { exact: true });
     await expect(description).toBeFocused();
-    expect(
-      await description.evaluate((input) =>
-        input.value.slice(input.selectionStart, input.selectionEnd),
-      ),
-    ).toBe('agreement');
+    const start = 'Closeness of '.length;
+    expect(await fieldSelection(description)).toEqual([start, start]);
   });
 
-  test('text the form does not show is selected in the source', async ({ page, api }) => {
+  test('text the form does not show is shown in the source', async ({ page, api }) => {
     // Selected across the fields in the source
     api.threads = [
       thread({
@@ -493,10 +684,67 @@ test.describe('Comments on text in forms', () => {
     await page.getByRole('tab', { name: /Comments/ }).click();
     await threads(page).locator('.comment-quote').click();
 
-    await expect(page.locator('.cm-content')).toBeVisible();
-    await expect
-      .poll(() => page.evaluate(() => document.getSelection().toString()))
-      .toBe('Accuracy\ndescription');
+    await expect(page.locator('.cm-comment-mark-focused').first()).toHaveText('Accuracy');
+    expect(await domSelection(page)).toBe('');
+  });
+
+  test('the button at a selection in a field appears once it is finished', async ({
+    page,
+    api,
+  }) => {
+    api.workspaces[0].viewer_role = 'owner';
+    await openWorkspace(page);
+    await openFile(page, 'glossary', 'accuracy.yaml');
+    const description = page.getByLabel('Description', { exact: true });
+    await description.focus();
+    await description.evaluate((input) => input.setSelectionRange(13, 13));
+
+    await page.keyboard.down('Shift');
+    for (let i = 0; i < 9; i++) {
+      await page.keyboard.press('ArrowRight');
+    }
+    expect(await fieldSelection(description)).toEqual([13, 22]);
+    await expect(selectionButton(page)).toHaveCount(0);
+    await page.keyboard.up('Shift');
+    await expect(selectionButton(page)).toBeVisible();
+  });
+
+  test('the marker of a field shows all of its threads', async ({ page, api }) => {
+    api.files.set(GLOSSARY, {
+      content: 'term: Accuracy\ndescription: Closeness of agreement to agreement.\n',
+    });
+    const onField = { view: 'form', field: '/description' };
+    api.threads = [
+      // Told apart by the text after it
+      thread({
+        id: 't1',
+        path: GLOSSARY,
+        body: 'The second',
+        anchor: { ...anchor('agreement', 30, onField), suffix: '.' },
+      }),
+      thread({
+        id: 't2',
+        path: GLOSSARY,
+        body: 'The field',
+        anchor: anchor('Closeness', 13, onField),
+      }),
+    ];
+    await openWorkspace(page);
+    await openFile(page, 'glossary', 'accuracy.yaml');
+
+    await page.locator('.comment-field-marker').click();
+    await expect(page.locator('.comment-thread--focused')).toHaveCount(2);
+    const description = page.getByLabel('Description', { exact: true });
+    const second = 'Closeness of agreement to '.length;
+    expect(await fieldSelection(description)).toEqual([second, second]);
+  });
+
+  test('a field whose value is not text has nothing to comment on', async ({ page, api }) => {
+    api.files.set(GLOSSARY, { content: 'term: Accuracy\ndescription: 123\n' });
+    await openWorkspace(page);
+    await openFile(page, 'glossary', 'accuracy.yaml');
+    await expect(fieldButton(page, '/description')).toHaveAttribute('aria-disabled', 'true');
+    await expect(fieldButton(page, '/term')).not.toHaveAttribute('aria-disabled', 'true');
   });
 
   test('unsaved changes in the form must be saved first', async ({ page, api }) => {

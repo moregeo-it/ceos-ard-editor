@@ -2,6 +2,7 @@ import { workspaceSession } from '@/services/events';
 import { useCommentsStore } from '@/stores/comments';
 import { useEditorStore } from '@/stores/editor';
 import { useFilesStore } from '@/stores/files';
+import { useNotificationsStore } from '@/stores/notifications';
 import { useWorkspacesStore } from '@/stores/workspaces';
 import { APP_TITLE } from '@/utils/branding';
 
@@ -54,7 +55,8 @@ export function selectionBlocker(path, text) {
 
 /** Why a whole form field can't be commented on yet, or null if it can. */
 export function fieldBlocker(path, value) {
-  if (!value?.trim()) {
+  // Also a value of another type, which the schema doesn't allow
+  if (typeof value !== 'string' || !value.trim()) {
     return 'The field is empty';
   }
   if (useEditorStore().changed[path]) {
@@ -76,22 +78,47 @@ export const fieldPointer = (path) =>
         .join('/')
     : '';
 
-/** Where the quote is in a field's value, telling repeated passages apart by the text before them. */
-export function findQuote(value, { quote, prefix }) {
+/** Where the quote is in a field's value, telling repeated passages apart by the text around them. */
+export function findQuote(value, { quote, prefix, suffix }) {
   let best = null;
   let bestScore = -1;
   for (let index = value.indexOf(quote); index !== -1; index = value.indexOf(quote, index + 1)) {
-    const before = value.slice(0, index);
-    let score = 0;
-    while (score < prefix.length && before.at(-1 - score) === prefix.at(-1 - score)) {
-      score++;
+    const end = index + quote.length;
+    let before = 0;
+    while (before < prefix.length && value[index - 1 - before] === prefix.at(-1 - before)) {
+      before++;
     }
+    let after = 0;
+    while (after < suffix.length && value[end + after] === suffix[after]) {
+      after++;
+    }
+    const score = before + after;
     if (score > bestScore) {
       best = [index, index + quote.length];
       bestScore = score;
     }
   }
   return best;
+}
+
+// A longer quote shows its beginning and its end
+const QUOTE_LENGTH = 200;
+const QUOTE_LINES = 4;
+
+/** The quote, or its beginning and end with " […] " in between if it is long. */
+export function shortenQuote(quote) {
+  const lines = quote.split('\n');
+  if (quote.length <= QUOTE_LENGTH && lines.length <= QUOTE_LINES) {
+    return quote;
+  }
+  const half = QUOTE_LENGTH / 2;
+  const lineCount = QUOTE_LINES / 2;
+  let start = lines.slice(0, lineCount).join('\n').slice(0, half);
+  let end = lines.slice(-lineCount).join('\n').slice(-half);
+  // Whole words, unless a word is that long
+  start = start.replace(/(?<=\s)\S+$/, '') || start;
+  end = end.replace(/^\S+(?=\s)/, '') || end;
+  return `${start.trimEnd()} […] ${end.trimStart()}`;
 }
 
 export const openThreadsLabel = (count) =>
@@ -105,37 +132,69 @@ export function showFileComments(path) {
     .catch((error) => console.error('Error opening file in editor:', error));
 }
 
+// The draft of a new thread on a file, kept in the drafts of replies
+const newThreadDraft = (path) => `new:${path}`;
+
 /**
  * Ask for the first comment of a new thread on a file, or on text selected in it, then show the
  * file's comments.
  * @param {Object} root The root component (`this.$root`), which opens dialogs.
  * @param {string} path The file, e.g. `/requirements/foo.yaml`.
  * @param {Object} [selection] The selected text, as POST .../threads takes it.
+ * @param {string} [field] The label of the form field, when commenting on all of its text.
  */
-export function openCommentDialog(root, path, selection = null) {
+export function openCommentDialog(root, path, selection = null, field = null) {
   const workspaceId = useWorkspacesStore().currentWorkspace?.id;
   const session = workspaceSession();
+  const comments = useCommentsStore();
+  const draft = newThreadDraft(path);
+  let target = path.split('/').pop();
+  if (field) {
+    target = `the field "${field}"`;
+  } else if (selection) {
+    target = 'the selected text';
+  }
   root.openDialog('CommentDialog', {
     path,
+    title: `New comment on ${target}`,
     quote: selection?.text.trim() ?? null,
+    body: comments.drafts[draft] ?? '',
     onAcceptance: async (body) => {
       if (session !== workspaceSession()) {
         throw new Error('The workspace was closed, so your comment was not sent.');
       }
-      const comments = useCommentsStore();
       const thread = await comments.createThread(path, body, workspaceId, selection);
       if (session === workspaceSession()) {
+        comments.setDraft(draft, '');
         if (thread?.anchor) {
-          comments.focusThread(thread);
+          comments.focusThreads([thread]);
         } else {
           comments.showComments(path);
         }
       }
     },
+    // The text was selected in a version of the file that isn't saved anymore
+    onReload: (body) => {
+      if (session !== workspaceSession()) {
+        return;
+      }
+      comments.setDraft(draft, body);
+      comments.reloadPath(path);
+      useEditorStore()
+        .sync(path)
+        .then(() =>
+          useNotificationsStore().info(
+            'The file was reloaded. Select the text again to comment on it; your comment is kept.',
+          ),
+        )
+        .catch((error) =>
+          useNotificationsStore().error(`The file could not be reloaded: ${error.message}`),
+        );
+    },
   });
 }
 
-/** Comment on the text selected in the open file, from the toolbar or a shortcut. */
+/** Comment on the text selected in the open file, from the toolbar. */
 export function commentOnSelection(root) {
   const current = useEditorStore().selection;
   if (

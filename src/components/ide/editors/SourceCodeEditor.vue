@@ -34,6 +34,23 @@ const MAX_DIAGNOSTICS = 100;
 // forceLinting() does nothing unless a run is pending, e.g. after an edit
 const problemsChanged = StateEffect.define();
 
+/** The edits from `saved` to `shown`, as one change of the part between what they share at both ends. */
+function changesSince(saved, shown) {
+  const max = Math.min(saved.length, shown.length);
+  let start = 0;
+  while (start < max && saved[start] === shown[start]) {
+    start++;
+  }
+  let end = 0;
+  while (end < max - start && saved.at(-1 - end) === shown.at(-1 - end)) {
+    end++;
+  }
+  return ChangeSet.of(
+    [{ from: start, to: saved.length - end, insert: shown.slice(start, shown.length - end) }],
+    saved.length,
+  );
+}
+
 export default {
   name: 'SourceCodeEditor',
   mixins: [BaseEditorMixin],
@@ -49,7 +66,7 @@ export default {
           canComment: () => canCommentOn(this.file.path),
           blocker: (text) => selectionBlocker(this.file.path, text),
           onComment: (selection) => openCommentDialog(this.$root, this.file.path, selection),
-          onMarkClick: (threadId) => this.focusThread(threadId),
+          onMarkClick: (threadIds) => this.focusThreads(threadIds),
           onSelection: (selection) => useEditorStore().setSelection(this.file.path, selection),
         }),
         // The edits since the file was saved, from the saved text to the shown one; null if unknown
@@ -68,13 +85,13 @@ export default {
     },
     // Positions in the saved text
     marks() {
-      const focused = this.commentsStore.focusedThreadId;
+      const focused = this.commentsStore.focusedThreadIds;
       return this.commentsStore.threads
         .filter((thread) => isMarked(thread, this.file.path))
         .map((thread) => ({
           id: thread.id,
           ...thread.anchor.position,
-          focused: thread.id === focused,
+          focused: focused.includes(thread.id),
         }));
     },
     commentButtonState() {
@@ -216,7 +233,10 @@ export default {
       if (!this.view) {
         return;
       }
-      if (this.isSaved()) {
+      const { saved } = this.comments;
+      if (saved === null) {
+        this.comments.unsaved = null;
+      } else if (this.isSaved()) {
         this.comments.unsaved = ChangeSet.empty(this.view.state.doc.length);
         if (changes) {
           // The text became the saved one, e.g. as it was replaced by a save in another tab: the
@@ -225,9 +245,9 @@ export default {
         }
       } else if (changes && this.comments.unsaved) {
         this.comments.unsaved = this.comments.unsaved.compose(changes);
-      } else if (!changes) {
-        // Opened with unsaved changes made before: they can't be mapped
-        this.comments.unsaved = null;
+      } else {
+        // Saved anew while typing on, or opened with unsaved changes made before
+        this.comments.unsaved = changesSince(saved, this.view.state.doc.toString());
       }
     },
     /** A range of the saved text in the shown text, or null if it can't be told. */
@@ -249,10 +269,10 @@ export default {
       });
       this.view.dispatch({ effects: setCommentMarks.of(marks) });
     },
-    focusThread(threadId) {
-      const thread = this.commentsStore.threads.find((other) => other.id === threadId);
-      if (thread) {
-        this.commentsStore.focusThread(thread);
+    focusThreads(threadIds) {
+      const threads = this.commentsStore.threads.filter((thread) => threadIds.includes(thread.id));
+      if (threads.length > 0) {
+        this.commentsStore.focusThreads(threads);
       }
     },
     // Once the tab is shown, as a hidden editor can't scroll
@@ -275,7 +295,10 @@ export default {
       });
       view.focus();
     },
-    /** Select the text of a thread that is to be shown in this file. */
+    /**
+     * Show the text of a thread that is to be shown in this file: the cursor goes to its start, and
+     * its mark is emphasised. Not selected, which would highlight other matches and offer to comment.
+     */
     revealThread() {
       const request = this.editorStore.revealRequest;
       if (!this.view || !request || request.done || request.path !== this.file.path) {
@@ -288,7 +311,7 @@ export default {
         return;
       }
       this.view.dispatch({
-        selection: { anchor: range.from, head: range.to },
+        selection: { anchor: range.from },
         effects: EditorView.scrollIntoView(range.from, { y: 'center' }),
       });
       this.view.focus();

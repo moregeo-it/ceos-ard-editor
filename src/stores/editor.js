@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia';
+import { nextTick } from 'vue';
 
 import { useFilesStore } from './files';
 import { useNotificationsStore } from './notifications';
@@ -97,17 +98,18 @@ export const useEditorStore = defineStore('editor', {
       }
     },
     /**
-     * Open the file of a thread on text and select the text: in the form, if it shows the field,
-     * otherwise in the source code editor. The editors handle the request and mark it `done`.
+     * Open the file of a thread on text and show the text: in the form, if it shows the field,
+     * otherwise in the source code editor. The editors handle the request and mark it `done`, once
+     * its tab is shown: an editor in a hidden tab can't scroll.
      */
     async revealThread(thread) {
-      this.revealRequest = {
-        id: ++revealCount,
-        path: thread.path,
-        anchor: thread.anchor,
-        done: false,
-      };
+      const id = ++revealCount;
+      const started = workspaceSession();
       await this.show(thread.path);
+      await nextTick();
+      if (id === revealCount && started === workspaceSession()) {
+        this.revealRequest = { id, path: thread.path, anchor: thread.anchor, done: false };
+      }
     },
     /** Remember the text selected in an editor, or that nothing is selected there anymore. */
     setSelection(path, selection) {

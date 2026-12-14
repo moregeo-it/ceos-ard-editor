@@ -99,13 +99,17 @@ export function anchor(quote, from, { view = 'source', field = null } = {}) {
 
 export function thread({ id = 'thread-1', path, body, author = AUTHOR, ...overrides }) {
   const created = '2026-10-03T09:00:00Z';
+  // What an outdated thread misses, unless given
+  const outdated = overrides.outdated ?? false;
+  const missing = outdated ? (overrides.anchor ? 'text' : 'file') : null;
   return {
     id,
     workspace_id: 'ws-1',
     path,
     previous_paths: [],
     status: 'open',
-    outdated: false,
+    outdated,
+    missing,
     anchor: null,
     created_by: author,
     created_at: created,
@@ -498,7 +502,8 @@ export class MockApi {
     if (!found.anchor) return found;
     const from = this.files.get(found.path)?.content.indexOf(found.anchor.quote) ?? -1;
     const position = from === -1 ? null : anchor(found.anchor.quote, from).position;
-    return { ...found, outdated: !position, anchor: { ...found.anchor, position } };
+    const missing = !this.files.has(found.path) ? 'file' : position ? null : 'text';
+    return { ...found, outdated: Boolean(missing), missing, anchor: { ...found.anchor, position } };
   }
 
   handleThreads(route, request, method, sub) {

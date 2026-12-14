@@ -3,6 +3,8 @@
     variant="outlined"
     class="comment-thread mb-2"
     :class="{ 'comment-thread--resolved': resolved, 'comment-thread--focused': focused }"
+    :link="false"
+    @click="onCardClick"
   >
     <div class="d-flex align-center ga-1 pl-3 pr-1 pt-1">
       <v-icon :icon="icons.file" size="x-small" class="text-subtle flex-shrink-0" />
@@ -60,12 +62,22 @@
       @click="reveal"
       @keydown.enter="reveal"
     >
-      <span class="comment-quote-text">{{ quote }}</span>
+      <span class="comment-quote-text">{{ shownQuote }}</span>
       <v-tooltip activator="parent" location="top" open-delay="300" text="Click to show the text" />
     </blockquote>
     <blockquote v-else-if="quote" class="comment-quote text-body-2 text-subtle mx-3 mt-1">
-      <span class="comment-quote-text">{{ quote }}</span>
+      <span class="comment-quote-text">{{ shownQuote }}</span>
     </blockquote>
+    <v-btn
+      v-if="isShortened"
+      size="x-small"
+      variant="text"
+      class="text-none ml-2"
+      :aria-expanded="String(showFullQuote)"
+      @click="showFullQuote = !showFullQuote"
+    >
+      {{ showFullQuote ? 'Show less' : 'Show all' }}
+    </v-btn>
 
     <div v-for="comment in thread.comments" :key="comment.id" class="comment px-3 py-2">
       <div class="d-flex align-center ga-2">
@@ -176,11 +188,11 @@
 <script>
 import { isOwnAuthor, useCommentsStore } from '@/stores/comments';
 import { useEditorStore } from '@/stores/editor';
-import { useFilesStore } from '@/stores/files';
 import { useNotificationsStore } from '@/stores/notifications';
 import { useWorkspacesStore } from '@/stores/workspaces';
 import { githubAvatarUrl } from '@/utils/avatars';
 import { renderMarkdown } from '@/utils/markdown';
+import { shortenQuote } from '@/utils/comments';
 import FilePath from '@/components/FilePath.vue';
 import {
   mdiCheck,
@@ -217,6 +229,7 @@ export default {
       editingId: null,
       editBody: '',
       isSaving: false,
+      showFullQuote: false,
     };
   },
 
@@ -247,30 +260,31 @@ export default {
     quote() {
       return this.thread.anchor?.quote ?? null;
     },
-    // Outdated threads on text are on a file that is still there, unless the tree tells otherwise
+    // In full while the search finds something only in the part left out
+    isShortened() {
+      return (
+        Boolean(this.quote) && shortenQuote(this.quote) !== this.quote && !this.searchedInQuote
+      );
+    },
+    searchedInQuote() {
+      const query = this.commentsStore.filters.query?.trim().toLowerCase();
+      return (
+        Boolean(query) &&
+        this.quote.toLowerCase().includes(query) &&
+        !shortenQuote(this.quote).toLowerCase().includes(query)
+      );
+    },
+    shownQuote() {
+      return this.isShortened && !this.showFullQuote ? shortenQuote(this.quote) : this.quote;
+    },
     fileMissing() {
-      if (!this.thread.outdated) {
-        return false;
-      }
-      const file = useFilesStore().all[this.thread.path];
-      return !this.thread.anchor || !file || file.status === 'deleted';
+      return this.thread.missing === 'file';
     },
     canReveal() {
       return Boolean(this.thread.anchor?.position);
     },
     focused() {
-      return this.commentsStore.focusedThreadId === this.thread.id;
-    },
-  },
-
-  watch: {
-    focused: {
-      immediate: true,
-      handler(focused) {
-        if (focused) {
-          this.$nextTick(() => this.$el.scrollIntoView?.({ block: 'nearest' }));
-        }
-      },
+      return this.commentsStore.focusedThreadIds.includes(this.thread.id);
     },
   },
 
@@ -315,8 +329,20 @@ export default {
     },
 
     reveal() {
-      this.commentsStore.focusedThreadId = this.thread.id;
+      this.commentsStore.focusedThreadIds = [this.thread.id];
       useEditorStore().revealThread(this.thread);
+    },
+
+    // Like the quote, a click elsewhere on the card shows the text, unless it is on a control or
+    // selects text in the card
+    onCardClick(event) {
+      if (
+        this.canReveal &&
+        !event.target.closest('a, button, input, textarea, [role="link"], .v-overlay') &&
+        document.getSelection()?.isCollapsed !== false
+      ) {
+        this.reveal();
+      }
     },
 
     async toggleStatus() {
@@ -406,11 +432,6 @@ export default {
   border-left: 3px solid #ffb300;
   padding: 1px 0 1px 8px;
   overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 .comment-quote-text {
   white-space: pre-wrap;

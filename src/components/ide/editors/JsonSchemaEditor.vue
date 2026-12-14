@@ -135,7 +135,8 @@ export default {
   },
   methods: {
     /**
-     * Select the text of a thread in its field. If the form doesn't show it, e.g. as it is in a
+     * Show the text of a thread in its field, with the cursor at its start: the field can't mark it,
+     * and selecting it would offer to comment on it. If the form doesn't show it, e.g. as it is in a
      * collapsed list item or not in a field, the file opens in the source code editor instead.
      */
     reveal() {
@@ -153,7 +154,7 @@ export default {
       if (range) {
         request.done = true;
         input.focus();
-        input.setSelectionRange(...range);
+        input.setSelectionRange(range[0], range[0]);
         element.scrollIntoView({ block: 'center' });
       } else {
         this.editorStore.show(this.file.path, true);
@@ -192,14 +193,15 @@ export default {
 .json-schema-editor .vertical-layout-item + .vertical-layout-item {
   margin-top: 12px;
 }
-/* The comment buttons beside text fields: 56px wide, after Vuetify's 16px margin. Buttons
-   beside other fields, e.g. to upload, get the same column. */
+/* The comment buttons beside text fields: 40px wide, after a 4px margin. Buttons beside other
+   fields, e.g. to upload, get the same column. */
 .json-schema-editor--comment-gutter .control:not(:has(.control, .text-control, .v-input__append)) {
-  padding-inline-end: 72px;
+  padding-inline-end: 44px;
 }
 .json-schema-editor--comment-gutter .control:not(:has(.control, .text-control)) .v-input__append {
   justify-content: center;
-  min-width: 56px;
+  min-width: 40px;
+  margin-inline-start: 4px;
 }
 .json-schema-editor .horizontal-layout {
   gap: 12px;

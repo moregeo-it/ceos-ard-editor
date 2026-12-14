@@ -10,9 +10,9 @@
       class="text-control"
       :class="{ 'text-control--read-only': !control.enabled }"
       :data-comment-field="pointer"
-      @select="updateSelection"
-      @mouseup="updateSelection"
-      @keyup="updateSelection"
+      @select="onSelect"
+      @mousedown="onMousedown"
+      @keyup="onKeyup"
       @keydown="onKeydown"
       @focusout="onFocusOut"
     >
@@ -42,7 +42,7 @@
             <v-btn
               v-if="markedThreads.length > 0"
               class="comment-field-marker"
-              size="small"
+              size="x-small"
               :variant="hasFocusedThread ? 'flat' : 'tonal'"
               :color="commentColor"
               :aria-label="markerLabel"
@@ -60,11 +60,11 @@
                 variant="text"
                 :aria-disabled="Boolean(fieldBlocker)"
                 :class="{ 'comment-field-button--blocked': fieldBlocker }"
-                aria-label="Comment on the field"
+                aria-label="Add a comment to the field"
                 @click="commentOnField"
               />
               <v-tooltip activator="parent" location="top">
-                {{ fieldBlocker ?? 'Comment on the field' }}
+                {{ fieldBlocker ?? 'Add a comment to the field' }}
               </v-tooltip>
             </span>
           </div>
@@ -77,7 +77,7 @@
         class="comment-selection-button comment-field-selection-button"
         :style="{ left: `${buttonPosition.left}px`, top: `${buttonPosition.top}px` }"
         :aria-disabled="blocker ? 'true' : undefined"
-        :title="blocker ? undefined : 'Comment on the selected text (Ctrl+Alt+M)'"
+        :title="blocker ? undefined : 'Add a comment to the selected text'"
         @mousedown.prevent
         @click="comment"
       >
@@ -156,6 +156,8 @@ const TextControlRenderer = {
       selection: null,
       // Where the button at the selection goes, in the field's container
       buttonPosition: null,
+      // The user is still selecting, with the mouse button or Shift held down
+      isSelecting: false,
       commentColor: COMMENT_COLOR,
     };
   },
@@ -179,8 +181,8 @@ const TextControlRenderer = {
       );
     },
     hasFocusedThread() {
-      const focused = useCommentsStore().focusedThreadId;
-      return this.markedThreads.some((thread) => thread.id === focused);
+      const focused = useCommentsStore().focusedThreadIds;
+      return this.markedThreads.some((thread) => focused.includes(thread.id));
     },
     markerLabel() {
       return openThreadsLabel(this.markedThreads.length);
@@ -202,6 +204,39 @@ const TextControlRenderer = {
     },
   },
   methods: {
+    // The button appears once the selection is finished, not on every step of it
+    onMousedown(event) {
+      // Not on the buttons, which comment on the selection
+      if (event.button !== 0 || !event.target.matches?.('input, textarea')) {
+        return;
+      }
+      this.isSelecting = true;
+      this.buttonPosition = null;
+      // Also when the mouse button is released outside the field
+      const { target } = event;
+      window.addEventListener(
+        'mouseup',
+        () => {
+          this.isSelecting = false;
+          this.$nextTick(() => this.updateSelection({ target }));
+        },
+        { capture: true, once: true },
+      );
+    },
+    onSelect(event) {
+      if (!this.isSelecting) {
+        this.updateSelection(event);
+      }
+    },
+    onKeyup(event) {
+      // Selecting with Shift and the arrow keys ends when Shift is released
+      if (event.key === 'Shift') {
+        this.isSelecting = false;
+      }
+      if (!this.isSelecting) {
+        this.updateSelection(event);
+      }
+    },
     updateSelection(event) {
       const input = event.target;
       if (!this.filePath || !input?.matches?.('input, textarea')) {
@@ -251,14 +286,9 @@ const TextControlRenderer = {
       }
     },
     onKeydown(event) {
-      if (event.code === 'KeyM' && event.altKey && (event.ctrlKey || event.metaKey)) {
-        event.preventDefault();
-        this.updateSelection(event);
-        if (this.selection) {
-          this.comment();
-        } else {
-          this.commentOnField();
-        }
+      if (event.shiftKey && event.key !== 'Shift') {
+        this.isSelecting = true;
+        this.buttonPosition = null;
       }
     },
     comment() {
@@ -268,24 +298,22 @@ const TextControlRenderer = {
     },
     commentOnField() {
       if (this.canComment && !this.fieldBlocker) {
-        openCommentDialog(this.$root, this.filePath, {
-          view: 'form',
-          field: this.pointer,
-          text: this.control.data,
-          prefix: '',
-          suffix: '',
-        });
+        openCommentDialog(
+          this.$root,
+          this.filePath,
+          { view: 'form', field: this.pointer, text: this.control.data, prefix: '', suffix: '' },
+          this.computedLabel,
+        );
       }
     },
-    // Fields can't highlight text, so the first thread's quote is selected instead
+    // All threads of the field; it can't mark their text, so the cursor goes to the first one's
     showThreads() {
-      const thread = this.markedThreads[0];
-      useCommentsStore().focusThread(thread);
+      useCommentsStore().focusThreads(this.markedThreads);
       const input = this.$el.querySelector?.('input, textarea');
-      const range = input && findQuote(input.value, thread.anchor);
+      const range = input && findQuote(input.value, this.markedThreads[0].anchor);
       if (range) {
         input.focus();
-        input.setSelectionRange(...range);
+        input.setSelectionRange(range[0], range[0]);
       }
     },
   },
@@ -320,13 +348,16 @@ export const tester = rankWith(
 .text-control {
   position: relative;
 }
-/* As wide for every field, so that the fields line up */
+/* As wide for every field, so that the fields line up; JsonSchemaEditor keeps the same gutter */
+.text-control :deep(.v-input__append) {
+  margin-inline-start: 4px;
+}
 .comment-field-actions {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  min-width: 56px;
+  gap: 2px;
+  min-width: 40px;
 }
 .comment-field-selection-button {
   position: absolute;

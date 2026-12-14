@@ -127,13 +127,13 @@
             <v-list-item
               v-if="canComment"
               :prepend-icon="icons.addComment"
-              title="Add a comment"
+              title="Add a comment to the file"
               @click="addComment"
             />
             <v-list-item
               v-if="canComment && activeSelection"
               :prepend-icon="icons.commentSelection"
-              title="Comment on the selection"
+              title="Add a comment to the selected text"
               :subtitle="selectionBlocker ?? undefined"
               :disabled="Boolean(selectionBlocker)"
               @click="commentOnSelection"
