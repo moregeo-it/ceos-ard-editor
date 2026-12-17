@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia';
+import { nextTick } from 'vue';
 
 import { useFilesStore } from './files';
 import { useNotificationsStore } from './notifications';
@@ -12,6 +13,7 @@ import { displayPath } from '@/utils/paths';
 
 // The latest save per file path, which the next save of that file waits for
 const savesInFlight = {};
+let revealCount = 0;
 
 const getDefaults = () => ({
   opened: [], // Opened files
@@ -24,6 +26,10 @@ const getDefaults = () => ({
   usage: {},
   // The place to go to in an open file, `{ path, line, column }`, until its source code editor did
   reveal: null,
+  // Text selected in an open file, to comment on: {path, selection} with `selection` as POST .../threads takes it
+  selection: null,
+  // The text of a thread to show in the editor of its file: {id, path, anchor, done}
+  revealRequest: null,
 });
 
 export const useEditorStore = defineStore('editor', {
@@ -89,6 +95,28 @@ export const useEditorStore = defineStore('editor', {
       this.loadUsage(path);
       if (this.original[path] === undefined) {
         await this.sync(path);
+      }
+    },
+    /**
+     * Open the file of a thread on text and show the text: in the form, if it shows the field,
+     * otherwise in the source code editor. The editors handle the request and mark it `done`, once
+     * its tab is shown: an editor in a hidden tab can't scroll.
+     */
+    async revealThread(thread) {
+      const id = ++revealCount;
+      const started = workspaceSession();
+      await this.show(thread.path);
+      await nextTick();
+      if (id === revealCount && started === workspaceSession()) {
+        this.revealRequest = { id, path: thread.path, anchor: thread.anchor, done: false };
+      }
+    },
+    /** Remember the text selected in an editor, or that nothing is selected there anymore. */
+    setSelection(path, selection) {
+      if (selection) {
+        this.selection = { path, selection };
+      } else if (this.selection?.path === path) {
+        this.selection = null;
       }
     },
     /** Load the usage of an open file that tracks it, unless it is loaded and still current. */
@@ -206,6 +234,7 @@ export const useEditorStore = defineStore('editor', {
         if (this.reveal?.path === path) {
           this.reveal = null;
         }
+        this.setSelection(path, null);
       }
       if (this.active && this.active.path === path) {
         // Open the tab on the right, or the last one if there is none

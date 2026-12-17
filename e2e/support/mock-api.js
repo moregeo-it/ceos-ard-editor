@@ -83,15 +83,34 @@ function workspace(overrides = {}) {
 const AUTHOR = { user_id: USER.id, github_id: USER.github_id, username: USER.username };
 
 /** A comment thread as the server returns it (ThreadResponse in app/schemas/comment.py). */
+/** The anchor of a thread on `quote`, found at `from` in the file (UTF-16 offsets, as in JS). */
+export function anchor(quote, from, { view = 'source', field = null } = {}) {
+  return {
+    view,
+    field,
+    quote,
+    prefix: '',
+    suffix: '',
+    lines: { start: 1, end: 1 },
+    commit: 'c0',
+    position: from === null ? null : { from, to: from + quote.length, start_line: 1, end_line: 1 },
+  };
+}
+
 export function thread({ id = 'thread-1', path, body, author = AUTHOR, ...overrides }) {
   const created = '2026-10-03T09:00:00Z';
+  // What an outdated thread misses, unless given
+  const outdated = overrides.outdated ?? false;
+  const missing = outdated ? (overrides.anchor ? 'text' : 'file') : null;
   return {
     id,
     workspace_id: 'ws-1',
     path,
     previous_paths: [],
     status: 'open',
-    outdated: false,
+    outdated,
+    missing,
+    anchor: null,
     created_by: author,
     created_at: created,
     updated_at: created,
@@ -147,6 +166,8 @@ export class MockApi {
     this.commits = [];
     this.proposal = null;
     this.threads = [];
+    // The reason to refuse the next thread on selected text with 409, as the server does when the file changed
+    this.selectionConflict = null;
     this.shareModes = ['readonly', 'comment'];
     // Share link token -> preview, redeemed as if logged out
     this.sharePreviews = {};
@@ -476,17 +497,45 @@ export class MockApi {
     return json(route, { detail: `Not mocked: ${method} ${sub}` }, 404);
   }
 
+  // As the server finds the text again in the saved file, simplified to the first occurrence
+  located(found) {
+    if (!found.anchor) return found;
+    const from = this.files.get(found.path)?.content.indexOf(found.anchor.quote) ?? -1;
+    const position = from === -1 ? null : anchor(found.anchor.quote, from).position;
+    const missing = !this.files.has(found.path) ? 'file' : position ? null : 'text';
+    return { ...found, outdated: Boolean(missing), missing, anchor: { ...found.anchor, position } };
+  }
+
   handleThreads(route, request, method, sub) {
     const [, threadId, , commentId] = sub.split('/').slice(1);
     const data = request.postData() ? JSON.parse(request.postData()) : {};
     const now = new Date().toISOString();
     if (!threadId) {
       if (method === 'POST') {
-        const created = thread({ id: `thread-${this.threads.length + 1}`, ...data });
+        const { selection, ...fields } = data;
+        if (selection && this.selectionConflict) {
+          const detail = this.selectionConflict;
+          this.selectionConflict = null;
+          return json(route, { detail }, 409);
+        }
+        const created = thread({ id: `thread-${this.threads.length + 1}`, ...fields });
+        if (selection) {
+          const quote = selection.text.trim();
+          created.anchor = {
+            ...anchor(quote, null, { view: selection.view, field: selection.field ?? null }),
+            prefix: selection.prefix ?? '',
+            suffix: selection.suffix ?? '',
+          };
+        }
         this.threads.unshift(created);
-        return json(route, created, 201);
+        return json(route, this.located(created), 201);
       }
-      return json(route, this.threads);
+      const path = new URL(request.url()).searchParams.get('path');
+      const listed = path ? this.threads.filter((t) => t.path === path) : this.threads;
+      return json(
+        route,
+        listed.map((t) => this.located(t)),
+      );
     }
     const found = this.threads.find((t) => t.id === threadId);
     if (!found) return json(route, { detail: 'Thread not found' }, 404);
@@ -501,7 +550,7 @@ export class MockApi {
         created_at: now,
         edited_at: null,
       });
-      return json(route, found, 201);
+      return json(route, this.located(found), 201);
     }
     if (!commentId) {
       const resolved = data.status === 'resolved';
@@ -510,12 +559,12 @@ export class MockApi {
         resolved_by: resolved ? AUTHOR : null,
         resolved_at: resolved ? now : null,
       });
-      return json(route, found);
+      return json(route, this.located(found));
     }
     const comment = found.comments.find((c) => c.id === commentId);
     if (method === 'PATCH') {
       Object.assign(comment, { body: data.body, edited_at: now });
-      return json(route, found);
+      return json(route, this.located(found));
     }
     if (comment === found.comments.at(-1)) {
       found.comments.pop();
@@ -527,7 +576,7 @@ export class MockApi {
       this.threads = this.threads.filter((t) => t !== found);
       return fulfill(route, { status: 204 });
     }
-    return json(route, found);
+    return json(route, this.located(found));
   }
 }
 
