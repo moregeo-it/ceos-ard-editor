@@ -1,5 +1,11 @@
 import { test, expect, USER_EVENTS } from './support/mock-api';
-import { optionTexts } from './support/ui';
+import {
+  closeSelection,
+  openSelection,
+  optionTexts,
+  savedSelections,
+  selectionItem,
+} from './support/ui';
 
 async function openWorkspaces(page) {
   await page.goto('/workspaces');
@@ -7,41 +13,16 @@ async function openWorkspaces(page) {
   await expect(page.locator('.v-skeleton-loader')).toHaveCount(0);
 }
 
-async function openCreateDialog(page) {
-  await openWorkspaces(page);
-  await page.getByRole('button', { name: 'Create Workspace' }).first().click();
+async function openedDialog(page) {
   const dialog = page.locator('.v-dialog .v-card');
   await expect(dialog.getByLabel('Workspace Title')).toBeVisible();
   return dialog;
 }
 
-async function selectPfs(page, dialog, id) {
-  await dialog.locator('.v-select').filter({ hasText: 'PFS' }).click();
-  await page
-    .locator('.v-overlay .v-list-item')
-    .filter({ hasText: new RegExp(`^${id}$`) })
-    .click();
-  // Picking a single item closes the menu
-  await expect(page.locator('.v-select__content')).toHaveCount(0);
-}
-
-const pfsSelect = (dialog) => dialog.locator('.v-select').filter({ hasText: 'PFS' });
-
-// The PFS of a workspace are listed with their title, those of a new one may only have an ID
-const pfsItem = (page, id) =>
-  page.locator('.v-select__content .v-list-item').filter({ hasText: new RegExp(`^${id}(:|$)`) });
-
-async function openPfsMenu(page, dialog) {
-  // Not the field itself, as clicks on its chips don't open the menu
-  await pfsSelect(dialog).locator('.v-select__menu-icon').click();
-  await expect(page.getByLabel('Select multiple')).toBeVisible();
-}
-
-// Closes only the menu, not the dialog
-async function closePfsMenu(page, dialog) {
-  await page.keyboard.press('Escape');
-  await expect(page.locator('.v-select__content')).toHaveCount(0);
-  await expect(dialog).toBeVisible();
+async function openCreateDialog(page) {
+  await openWorkspaces(page);
+  await page.getByRole('button', { name: 'Create Workspace' }).first().click();
+  return openedDialog(page);
 }
 
 async function openSettings(page) {
@@ -51,15 +32,17 @@ async function openSettings(page) {
     .filter({ hasText: 'NRB review' })
     .getByRole('button', { name: 'Settings' })
     .click();
-  const dialog = page.locator('.v-dialog .v-card');
-  await expect(dialog.getByLabel('Workspace Title')).toBeVisible();
-  return dialog;
+  return openedDialog(page);
 }
 
-const sentSelections = (api, method, path) =>
-  api.requests
-    .filter((r) => r.method === method && r.path === path)
-    .map((r) => JSON.parse(r.body).selection);
+const pfsSelect = (dialog) => dialog.locator('.v-select').filter({ hasText: 'PFS' });
+
+async function selectPfs(page, dialog, id) {
+  await openSelection(page, pfsSelect(dialog));
+  await selectionItem(page, id).click();
+  // Picking a single item closes the menu
+  await expect(page.locator('.v-select__content')).toHaveCount(0);
+}
 
 test.describe('Workspaces', () => {
   test('the user menu shows the GitHub avatar', async ({ page }) => {
@@ -128,8 +111,7 @@ test.describe('Workspaces', () => {
   test('offers the PFS of CEOS-ARD', async ({ page }) => {
     const dialog = await openCreateDialog(page);
 
-    const select = dialog.locator('.v-select').filter({ hasText: 'PFS' });
-    expect(await optionTexts(page, select)).toEqual(['NRB', 'SR', 'AR']);
+    expect(await optionTexts(page, pfsSelect(dialog))).toEqual(['NRB', 'SR', 'AR']);
   });
 
   test('creating a workspace requires a PFS', async ({ page, api }) => {
@@ -160,52 +142,51 @@ test.describe('Workspaces', () => {
     const dialog = await openCreateDialog(page);
     await dialog.getByLabel('Workspace Title').fill('SR review');
     await selectPfs(page, dialog, 'NRB');
-    await openPfsMenu(page, dialog);
-    await pfsItem(page, 'SR').click();
+    await selectPfs(page, dialog, 'SR');
     await expect(pfsSelect(dialog).locator('.v-chip')).toHaveText(['SR']);
 
     await dialog.getByRole('button', { name: 'Create' }).click();
-    await expect.poll(() => sentSelections(api, 'POST', '/workspaces')).toEqual([['SR']]);
+    await expect.poll(() => savedSelections(api, 'POST', '/workspaces')).toEqual([['SR']]);
   });
 
   test('a new workspace can have several PFS', async ({ page, api }) => {
     const dialog = await openCreateDialog(page);
     await dialog.getByLabel('Workspace Title').fill('Combined review');
-    await openPfsMenu(page, dialog);
+    await openSelection(page, pfsSelect(dialog));
     await page.getByLabel('Select multiple').click();
     await expect(dialog.getByText('Select at least one PFS')).toHaveCount(0);
-    await pfsItem(page, 'NRB').click();
-    await expect(pfsItem(page, 'NRB').getByRole('checkbox')).toBeDisabled();
-    await pfsItem(page, 'SR').click();
-    await closePfsMenu(page, dialog);
+    await selectionItem(page, 'NRB').click();
+    await expect(selectionItem(page, 'NRB').getByRole('checkbox')).toBeDisabled();
+    await selectionItem(page, 'SR').click();
+    await closeSelection(page);
     await expect(pfsSelect(dialog).locator('.v-chip')).toHaveText(['NRB', 'SR']);
 
     await dialog.getByRole('button', { name: 'Create' }).click();
-    await expect.poll(() => sentSelections(api, 'POST', '/workspaces')).toEqual([['NRB', 'SR']]);
+    await expect.poll(() => savedSelections(api, 'POST', '/workspaces')).toEqual([['NRB', 'SR']]);
   });
 
   test('the settings switch a workspace from several PFS to one', async ({ page, api }) => {
     api.workspaces[0].selection = ['NRB', 'SR'];
     const dialog = await openSettings(page);
-    await openPfsMenu(page, dialog);
+    await openSelection(page, pfsSelect(dialog));
     await expect(page.getByLabel('Select multiple')).toBeChecked();
     // Picked last, so it is the one kept
-    await pfsItem(page, 'SR').click();
-    await pfsItem(page, 'SR').click();
+    await selectionItem(page, 'SR').click();
+    await selectionItem(page, 'SR').click();
     await page.getByLabel('Select multiple').click();
-    await closePfsMenu(page, dialog);
+    await closeSelection(page);
     await expect(pfsSelect(dialog).locator('.v-chip')).toHaveText(['SR']);
-    expect(sentSelections(api, 'PATCH', '/workspaces/ws-1')).toEqual([]);
+    expect(savedSelections(api)).toEqual([]);
 
     await dialog.getByRole('button', { name: 'Update Workspace' }).click();
-    await expect.poll(() => sentSelections(api, 'PATCH', '/workspaces/ws-1')).toEqual([['SR']]);
+    await expect.poll(() => savedSelections(api)).toEqual([['SR']]);
   });
 
   test('cancelling the settings keeps the PFS', async ({ page, api }) => {
     const dialog = await openSettings(page);
-    await openPfsMenu(page, dialog);
+    await openSelection(page, pfsSelect(dialog));
     await expect(page.getByLabel('Select multiple')).not.toBeChecked();
-    await pfsItem(page, 'SR').click();
+    await selectionItem(page, 'SR').click();
     await expect(pfsSelect(dialog).locator('.v-chip')).toHaveText(['SR']);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog).toHaveCount(0);
@@ -213,20 +194,21 @@ test.describe('Workspaces', () => {
     await expect(
       page.locator('.workspace-card').locator('.v-chip', { hasText: /^NRB$/ }),
     ).toBeVisible();
-    expect(sentSelections(api, 'PATCH', '/workspaces/ws-1')).toEqual([]);
+    expect(savedSelections(api)).toEqual([]);
   });
 
   test('a type with a single selection has no switch', async ({ page, api }) => {
-    api.types[0].selection.multiple = false;
+    const [type] = api.types;
+    api.types = [{ ...type, selection: { ...type.selection, multiple: false } }];
     const dialog = await openCreateDialog(page);
     await dialog.getByLabel('Workspace Title').fill('SR review');
     await pfsSelect(dialog).click();
-    await expect(pfsItem(page, 'SR')).toBeVisible();
+    await expect(selectionItem(page, 'SR')).toBeVisible();
     await expect(page.getByLabel('Select multiple')).toHaveCount(0);
-    await pfsItem(page, 'SR').click();
+    await selectionItem(page, 'SR').click();
 
     await dialog.getByRole('button', { name: 'Create' }).click();
-    await expect.poll(() => sentSelections(api, 'POST', '/workspaces')).toEqual([['SR']]);
+    await expect.poll(() => savedSelections(api, 'POST', '/workspaces')).toEqual([['SR']]);
   });
 
   test('the welcome does not show the filters', async ({ page, api }) => {
@@ -316,7 +298,7 @@ test.describe('Workspace types', () => {
     const dialog = await openCreateDialog(page);
 
     await expect(dialog.getByLabel('What do you want to edit?')).toHaveCount(0);
-    await expect(dialog.locator('.v-select').filter({ hasText: 'PFS' })).toBeVisible();
+    await expect(pfsSelect(dialog)).toBeVisible();
     await expect(page.locator('.v-card').filter({ hasText: 'Old review' })).toBeVisible();
   });
 
@@ -366,7 +348,7 @@ test.describe('Workspace types', () => {
     await typeSelect.click();
     await page.locator('.v-overlay--active .v-list-item').filter({ hasText: 'Other' }).click();
 
-    await expect(dialog.locator('.v-select').filter({ hasText: 'PFS' })).toHaveCount(0);
+    await expect(pfsSelect(dialog)).toHaveCount(0);
     await expect(dialog).toContainText(
       'creates a copy (fork) of the Other Specification repository',
     );

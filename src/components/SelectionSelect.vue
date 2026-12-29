@@ -131,12 +131,7 @@ export default {
     },
     setMultiple(on) {
       this.multipleOn = on;
-      if (this.modelValue.length === 0) {
-        return;
-      }
-      if (on) {
-        this.$emit('update:modelValue', [...this.modelValue]);
-      } else {
+      if (!on && this.modelValue.length > 0) {
         const kept = this.isSelected(this.lastPicked) ? this.lastPicked : this.modelValue[0];
         this.$emit('update:modelValue', [kept]);
       }

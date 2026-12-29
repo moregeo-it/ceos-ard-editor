@@ -33,6 +33,29 @@ export async function optionTexts(page, select) {
   return texts;
 }
 
+/** Opens the menu of a select with the "Select multiple" switch. */
+export async function openSelection(page, select) {
+  // Not the field itself, as clicks on its chips don't open the menu
+  await select.locator('.v-select__menu-icon').click();
+  await expect(page.getByLabel('Select multiple')).toBeVisible();
+}
+
+/** Closes the open menu of a select, but not the dialog it may be in. */
+export async function closeSelection(page) {
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.v-select__content')).toHaveCount(0);
+}
+
+/** An item in the open menu of a select, listed as its ID with or without a title. */
+export const selectionItem = (page, id) =>
+  page.locator('.v-select__content .v-list-item').filter({ hasText: new RegExp(`^${id}(:|$)`) });
+
+/** The selections sent to the server, in order; by default those saved for the first workspace. */
+export const savedSelections = (api, method = 'PATCH', path = '/workspaces/ws-1') =>
+  api.requests
+    .filter((r) => r.method === method && r.path === path)
+    .map((r) => JSON.parse(r.body).selection);
+
 /** The labels of the form fields, in order. */
 export async function fieldLabels(form) {
   await expect(form.locator('.v-field').first()).toBeVisible();
