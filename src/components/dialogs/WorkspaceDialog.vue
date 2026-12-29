@@ -46,7 +46,6 @@
             :no-data-text="loadingOptions ? `Loading ${selection.label}…` : undefined"
             :label="selection.label"
             :multiple="selection.multiple"
-            :chips="selection.multiple"
             :rules="rules.selection"
             hint="The workspace preview is generated from this selection, for everyone with access."
             persistent-hint
@@ -266,9 +265,7 @@ export default {
         description: this.formData.description || null,
       };
       if (this.selection?.on_create) {
-        payload.selection = this.selection.multiple
-          ? this.formData.selection
-          : [this.formData.selection].flat();
+        payload.selection = this.formData.selection;
       }
 
       // Include workspace ID for update mode

@@ -1,6 +1,13 @@
 import { Buffer } from 'node:buffer';
 import { test, expect, API, WORKSPACE_EVENTS } from './support/mock-api';
-import { fieldLabels, optionTexts } from './support/ui';
+import {
+  closeSelection,
+  fieldLabels,
+  openSelection,
+  optionTexts,
+  savedSelections,
+  selectionItem,
+} from './support/ui';
 
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
@@ -11,6 +18,8 @@ const row = (page, name) =>
   page
     .locator('.file-tree-row')
     .filter({ has: page.locator('.file-tree-name').getByText(name, { exact: true }) });
+
+const previewSelect = (page) => page.locator('.preview-select');
 
 async function openWorkspace(page, path = '/workspaces/ws-1') {
   await page.goto(path);
@@ -52,23 +61,6 @@ async function chooseMenuEntry(page, name, entry) {
   await page.locator('.v-overlay--active .v-list-item').filter({ hasText: entry }).click();
 }
 
-// The PFS selections sent to the server, in order
-const savedSelections = (api) =>
-  api.requests
-    .filter((r) => r.method === 'PATCH' && r.path === '/workspaces/ws-1')
-    .map((r) => JSON.parse(r.body).selection);
-
-async function openSelection(page) {
-  // Not the field itself, as clicks on its chips don't open the menu
-  await page.locator('.preview-select .v-select__menu-icon').click();
-  await expect(page.getByLabel('Select multiple')).toBeVisible();
-}
-
-async function closeSelection(page) {
-  await page.keyboard.press('Escape');
-  await expect(page.getByLabel('Select multiple')).toHaveCount(0);
-}
-
 // Keeps the first save of the selection running until it is released
 async function holdFirstSave(page) {
   let release;
@@ -88,9 +80,6 @@ async function holdFirstSave(page) {
   );
   return { started, release };
 }
-
-const selectionItem = (page, id) =>
-  page.locator('.v-overlay--active .v-list-item').filter({ hasText: `${id}: ` });
 
 test.describe('File tree', () => {
   test('shows the repository folders', async ({ page }) => {
@@ -600,8 +589,8 @@ test.describe('Preview', () => {
   test('builds the selected PFS', async ({ page, api }) => {
     await openWorkspace(page);
 
-    await expect(page.locator('.preview-select .v-chip')).toHaveText(['NRB']);
-    expect(await optionTexts(page, page.locator('.preview-select'))).toEqual([
+    await expect(previewSelect(page).locator('.v-chip')).toHaveText(['NRB']);
+    expect(await optionTexts(page, previewSelect(page))).toEqual([
       'NRB: SAR Normalised Radar Backscatter',
       'SR: Optical Surface Reflectance',
     ]);
@@ -887,7 +876,7 @@ test.describe('Preview', () => {
       );
     expect(await coveredByPreview(5, 5)).toBe(true);
     expect(await coveredByPreview(5, viewport.height - 5)).toBe(true);
-    await expect(page.locator('.preview-select')).toBeVisible();
+    await expect(previewSelect(page)).toBeVisible();
 
     await page.getByRole('button', { name: 'Exit reading mode' }).click();
     await expect
@@ -947,18 +936,18 @@ test.describe('Preview', () => {
 
   test('picking a PFS saves it at once', async ({ page, api }) => {
     await openWorkspace(page);
-    await openSelection(page);
+    await openSelection(page, previewSelect(page));
     await expect(page.getByLabel('Select multiple')).not.toBeChecked();
 
     await selectionItem(page, 'SR').click();
     await expect(page.getByLabel('Select multiple')).toHaveCount(0);
-    await expect(page.locator('.preview-select .v-chip')).toHaveText(['SR']);
+    await expect(previewSelect(page).locator('.v-chip')).toHaveText(['SR']);
     await expect.poll(() => savedSelections(api)).toEqual([['SR']]);
   });
 
   test('several PFS are saved when the menu closes', async ({ page, api }) => {
     await openWorkspace(page);
-    await openSelection(page);
+    await openSelection(page, previewSelect(page));
     await page.getByLabel('Select multiple').click();
 
     await selectionItem(page, 'SR').click();
@@ -966,16 +955,16 @@ test.describe('Preview', () => {
     expect(savedSelections(api)).toEqual([]);
 
     await closeSelection(page);
-    await expect(page.locator('.preview-select .v-chip')).toHaveText(['NRB', 'SR']);
+    await expect(previewSelect(page).locator('.v-chip')).toHaveText(['NRB', 'SR']);
     await expect.poll(() => savedSelections(api)).toEqual([['NRB', 'SR']]);
 
-    await openSelection(page);
+    await openSelection(page, previewSelect(page));
     await expect(page.getByLabel('Select multiple')).toBeChecked();
   });
 
   test('the last selected PFS can not be removed', async ({ page, api }) => {
     await openWorkspace(page);
-    await openSelection(page);
+    await openSelection(page, previewSelect(page));
     await page.getByLabel('Select multiple').click();
 
     const checkbox = selectionItem(page, 'NRB').getByRole('checkbox');
@@ -984,67 +973,67 @@ test.describe('Preview', () => {
     await expect(checkbox).toBeChecked();
 
     await closeSelection(page);
-    await expect(page.locator('.preview-select .v-chip')).toHaveText(['NRB']);
+    await expect(previewSelect(page).locator('.v-chip')).toHaveText(['NRB']);
     expect(savedSelections(api)).toEqual([]);
   });
 
   test('switching back to one PFS keeps the one picked last', async ({ page, api }) => {
     await openWorkspace(page);
-    await openSelection(page);
+    await openSelection(page, previewSelect(page));
     await page.getByLabel('Select multiple').click();
     await selectionItem(page, 'SR').click();
     await page.getByLabel('Select multiple').click();
     await expect(page.locator('.v-overlay--active .v-list-item .v-checkbox-btn')).toHaveCount(0);
 
     await closeSelection(page);
-    await expect(page.locator('.preview-select .v-chip')).toHaveText(['SR']);
+    await expect(previewSelect(page).locator('.v-chip')).toHaveText(['SR']);
     await expect.poll(() => savedSelections(api)).toEqual([['SR']]);
   });
 
   test('a PFS picked before the menu was reopened is not kept', async ({ page, api }) => {
     await openWorkspace(page);
-    await openSelection(page);
+    await openSelection(page, previewSelect(page));
     await page.getByLabel('Select multiple').click();
     await selectionItem(page, 'SR').click();
     await closeSelection(page);
     await expect.poll(() => savedSelections(api)).toEqual([['NRB', 'SR']]);
 
-    await openSelection(page);
+    await openSelection(page, previewSelect(page));
     await page.getByLabel('Select multiple').click();
     await closeSelection(page);
-    await expect(page.locator('.preview-select .v-chip')).toHaveText(['NRB']);
+    await expect(previewSelect(page).locator('.v-chip')).toHaveText(['NRB']);
     await expect.poll(() => savedSelections(api)).toEqual([['NRB', 'SR'], ['NRB']]);
   });
 
   test('a slow save does not undo a newer selection', async ({ page, api }) => {
     const { started, release } = await holdFirstSave(page);
     await openWorkspace(page);
-    await openSelection(page);
+    await openSelection(page, previewSelect(page));
     await page.getByLabel('Select multiple').click();
     await selectionItem(page, 'SR').click();
     await closeSelection(page);
     await started;
 
     // Changed again while the first save is still running
-    await openSelection(page);
+    await openSelection(page, previewSelect(page));
     await selectionItem(page, 'NRB').click();
     await closeSelection(page);
-    await expect(page.locator('.preview-select .v-chip')).toHaveText(['SR']);
+    await expect(previewSelect(page).locator('.v-chip')).toHaveText(['SR']);
     release();
 
     await expect.poll(() => savedSelections(api)).toEqual([['NRB', 'SR'], ['SR']]);
-    await expect(page.locator('.preview-select .v-chip')).toHaveText(['SR']);
+    await expect(previewSelect(page).locator('.v-chip')).toHaveText(['SR']);
     expect(api.workspaces[0].selection).toEqual(['SR']);
   });
 
   test('reopening the menu during a save keeps the PFS just picked', async ({ page, api }) => {
     const { started, release } = await holdFirstSave(page);
     await openWorkspace(page);
-    await openSelection(page);
+    await openSelection(page, previewSelect(page));
     await selectionItem(page, 'SR').click();
     await started;
 
-    await openSelection(page);
+    await openSelection(page, previewSelect(page));
     await page.getByLabel('Select multiple').click();
     await expect(selectionItem(page, 'SR').getByRole('checkbox')).toBeChecked();
     await selectionItem(page, 'NRB').click();
@@ -1052,7 +1041,7 @@ test.describe('Preview', () => {
     release();
 
     await expect.poll(() => savedSelections(api)).toEqual([['SR'], ['SR', 'NRB']]);
-    await expect(page.locator('.preview-select .v-chip')).toHaveText(['SR', 'NRB']);
+    await expect(previewSelect(page).locator('.v-chip')).toHaveText(['SR', 'NRB']);
   });
 });
 
@@ -1799,7 +1788,7 @@ test.describe('File preview', () => {
     await openWorkspace(page);
     await page.evaluate(() => (window.location.hash = '#edit=%2FREADME.md'));
     await expect(page.frameLocator('.preview-iframe').locator('h1')).toHaveText('README');
-    await expect(page.locator('.preview-select')).toHaveCount(0);
+    await expect(previewSelect(page)).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Reading mode', exact: true }).click();
     const viewport = page.viewportSize();
